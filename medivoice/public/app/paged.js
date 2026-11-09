@@ -7,7 +7,8 @@
 // فنبني الصفحات بأنفسنا: كل صفحة عنصر بقياس الورقة تماماً، ونثبّت فواصل الأسطر كما حسبها
 // المتصفح وقت القياس حتى لا يتغيّر عددها عند الطباعة.
 
-export function pagedRuntime(cfg, win) {
+export function pagedRuntime(cfg, win, beforePaginate) {
+  // beforePaginate(W, opt): الخريطة الذهنية الدائرية (layoutMindMaps): تنقاس قبل التقسيم ({ pageHtml })، وخطوطها تنرسم بعده ({})
   // win: نافذة المستند المطلوب تقسيمه. على الخادم يُحقن السكربت داخل المستند نفسه (win فارغة)،
   // وفي المتصفح تستدعيه الصفحة الأم على إطار الطباعة (سياسة الأمان تمنع السكربتات المضمّنة فيه)
   const W = win || window;
@@ -273,7 +274,13 @@ export function pagedRuntime(cfg, win) {
   (async () => {
     try {
       await assetsReady();
+      const hook = (o) => {
+        if (typeof beforePaginate !== 'function') return;
+        try { beforePaginate(W, o); } catch (e) { root.dataset.mmError = String((e && e.message) || e).slice(0, 200); }
+      };
+      hook({ pageHtml: cfg.pageHtml }); // قياس قبل التقسيم
       if (flow) paginate();
+      hook({}); // رسم بعد ما كل شي استقر بصفحته
     } catch (e) {
       root.dataset.pagedError = String((e && e.message) || e).slice(0, 200);
     }

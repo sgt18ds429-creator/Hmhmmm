@@ -96,19 +96,24 @@ test('الخريطة الذهنية بآخر كل ملف بلغته: العرب�
     const doc = sampleDoc(mode);
     const ar = buildPdfHtml(doc, { brand: BRAND, lang: 'ar' });
     assert.match(ar, /خريطة ذهنية للمحاضرة/);
-    assert.match(ar, /class="mm mm-root" dir="rtl"/);
+    // الدائرية (الأساسية) والشجرة الاحتياطية المخفية (للخريطة اللي ما تتسع بصفحة)
+    assert.match(ar, /class="mm mmr" dir="rtl"/);
+    assert.match(ar, /class="mm mm-root mm-alt" dir="rtl"/);
+    assert.equal((ar.match(/class="mmr-card /g) || []).length, 3);
+    assert.deepEqual([...ar.matchAll(/grid-area:([a-i])"/g)].map((m) => m[1]), ['b', 'g', 'i'], '3 أفكار: فوق، وتحت يمين ويسار');
+    assert.match(buildPdfHtml(doc, { brand: BRAND, lang: 'ar', paged: true }), /, null, function layoutMindMaps\(W/, 'رسم الخطوط وتبديل الشجرة مع تقسيم الصفحات');
     assert.match(ar, /خطوات القراءة/);
     assert.match(ar, /<b class="mm-t" dir="ltr">mediastinum<\/b>/, 'المصطلح بالإنجليزية داخل الخريطة العربية');
     assert.doesNotMatch(ar, /Lecture mind map|Reading steps/);
     assert.equal((ar.match(/class="mm mm-br/g) || []).length, 3, 'كل فرع عنصر مستقل');
-    assert.equal((ar.match(/class="mm mm-br mm-last"/g) || []).length, 1);
+    assert.equal((ar.match(/class="mm mm-br mm-alt mm-last"/g) || []).length, 1);
     // الخريطة بعد الأسئلة وقبل القاموس
     if (mode === 'highyield') assert.ok(ar.indexOf('مفتاح الإجابات') < ar.indexOf('خريطة ذهنية للمحاضرة'));
     assert.ok(ar.indexOf('خريطة ذهنية للمحاضرة') < ar.indexOf('قاموس'), 'قبل القاموس');
 
     const en = buildPdfHtml(doc, { brand: BRAND, lang: 'en' });
     assert.match(en, /Lecture mind map/);
-    assert.match(en, /class="mm mm-root" dir="ltr"/);
+    assert.match(en, /class="mm mmr" dir="ltr"/);
     assert.match(en, /Reading steps/);
     assert.doesNotMatch(en, /خريطة ذهنية للمحاضرة|خطوات القراءة/);
 
@@ -116,7 +121,7 @@ test('الخريطة الذهنية بآخر كل ملف بلغته: العرب�
     const a = both.indexOf('خريطة ذهنية للمحاضرة'), e = both.indexOf('Lecture mind map'), part = both.indexOf('English edition');
     assert.ok(a > 0 && a < part && e > part, 'كل جزء خريطته بعده');
   }
-  assert.doesNotMatch(buildPdfHtml({ ...sampleDoc('transcript'), mindmap: MINDMAP }, { brand: BRAND }), /class="mm mm-root"/, "النص المفرّغ بلا خريطة");
+  assert.doesNotMatch(buildPdfHtml({ ...sampleDoc('transcript'), mindmap: MINDMAP }, { brand: BRAND }), /class="mm mmr"|class="mm mm-root/, "النص المفرّغ بلا خريطة");
   // عقدة ناقصة الترجمة: تظهر باللغة الثانية بدل ما تضيع
   const doc = sampleDoc('notes');
   doc.mindmap = structuredClone(MINDMAP);
@@ -124,7 +129,7 @@ test('الخريطة الذهنية بآخر كل ملف بلغته: العرب�
   assert.match(buildPdfHtml(doc, { brand: BRAND, lang: 'ar' }), /Then both lungs/);
   // ملزمة قديمة بلا خريطة: الملف كما هو
   delete doc.mindmap;
-  assert.doesNotMatch(buildPdfHtml(doc, { brand: BRAND, lang: 'ar' }), /class="mm mm-root"|خريطة ذهنية للمحاضرة/);
+  assert.doesNotMatch(buildPdfHtml(doc, { brand: BRAND, lang: 'ar' }), /class="mm mmr"|class="mm mm-root|خريطة ذهنية للمحاضرة/);
 });
 
 test('تنزيل كل لغة وحدها: العربية بمصطلحاتها، والإنجليزية وحدها، والاثنتان', () => {
@@ -210,6 +215,97 @@ test('ملف PDF مطبوع من Chromium بلا أقنعة شفافية ولا 
       assert.doesNotMatch(text, /\/S\s*\/(?:Luminosity|Alpha)\b/, `${mode}/${lang}: قناع شفافية`);
       const blend = [...text.matchAll(/\/BM\s*\/(\w+)/g)].map((x) => x[1]).filter((x) => x !== 'Normal' && x !== 'Compatible');
       assert.deepEqual(blend, [], `${mode}/${lang}: نمط مزج`);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('الخريطة الدائرية بمتصفح حقيقي: 3 إلى 7 أفكار بلا تداخل، الخطوط ما تعبر البطاقات، داخل الصفحة، والكبيرة تصير شجرة', { skip: !existsSync(CHROME) && 'Chromium غير مثبت', timeout: 240_000 }, async () => {
+  const item = (i, k) => ({ en: `Fact ${k + 1} of theme ${i + 1} about the [[pleural space]]`, ar: `المعلومة ${k + 1} من الفكرة ${i + 1} عن [[pleural space]]` });
+  const mapOf = (n, items, long = false) => ({
+    root: { en: 'Chest X-ray: reading and key findings', ar: 'قراءة [[chest X-ray]] وأهم الموجودات' },
+    branches: Array.from({ length: n }, (_, i) => ({
+      en: `Main theme ${i + 1}`, ar: `الفكرة الرئيسية ${i + 1}`,
+      items: Array.from({ length: items }, (_, k) => (long ? { en: `${item(i, k).en} with a much longer explanation that keeps going and wraps over several lines in the card, up to the limit`, ar: `${item(i, k).ar} مع شرح أطول بكثير يستمر وينكسر على عدة أسطر داخل البطاقة لحد ما يوصل للحد الأقصى المسموح به` } : item(i, k))),
+    })),
+  });
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launch({ executablePath: CHROME });
+  try {
+    const cases = [[3, 3], [4, 3], [5, 3], [6, 3], [7, 3], [7, 5, true]];
+    for (const [n, items, long] of cases) {
+      for (const lang of ['ar', 'en']) {
+        const doc = { ...sampleDoc('notes'), mindmap: mapOf(n, items, long) };
+        const page = await browser.newPage();
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(String(e)));
+        await page.setContent(buildPdfHtml(doc, { brand: BRAND, lang, paged: true }), { waitUntil: 'load' });
+        await page.waitForSelector('html.mv-ready', { timeout: 60_000 });
+        const r = await page.evaluate(() => {
+          const rect = (el) => el.getBoundingClientRect();
+          const inside = (x, y, b, pad = 0) => x > b.left + pad && x < b.right - pad && y > b.top + pad && y < b.bottom - pad;
+          const box = document.querySelector('.mmr');
+          const res = {
+            err: document.documentElement.dataset.mmError || document.documentElement.dataset.pagedError || '',
+            radial: document.querySelectorAll('.mmr').length,
+            tree: document.querySelectorAll('.mm-br').length,
+            hiddenTree: document.querySelectorAll('.mm-alt').length,
+          };
+          if (!box) return res;
+          const cards = [...box.querySelectorAll('.mmr-card')];
+          const root = box.querySelector('.mmr-root');
+          const all = [root, ...cards].map(rect);
+          let overlaps = 0;
+          for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+            const a = all[i], b = all[j];
+            if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlaps++;
+          }
+          // كل خط: نقاطه ما تدخل أي بطاقة (إلا نهايته عند بطاقته) ولا العنوان
+          const paths = [...box.querySelectorAll('.mmr-lines path')];
+          let crossings = 0;
+          paths.forEach((p, idx) => {
+            const len = p.getTotalLength();
+            const ctm = p.getScreenCTM();
+            for (let t = 3; t < len - 3; t += 2) {
+              const pt = p.getPointAtLength(t).matrixTransform(ctm);
+              all.forEach((b, k) => { if (inside(pt.x, pt.y, b, 1.5)) crossings++; });
+            }
+          });
+          // كل خط ينتهي على بطاقته (حافة عنوان الفكرة)
+          let ends = 0;
+          paths.forEach((p, idx) => {
+            const ctm = p.getScreenCTM();
+            const e = p.getPointAtLength(p.getTotalLength()).matrixTransform(ctm);
+            const bt = rect(cards[idx].querySelector('.mmr-bt'));
+            if (e.x >= bt.left - 2 && e.x <= bt.right + 2 && e.y >= bt.top - 2 && e.y <= bt.bottom + 2) ends++;
+          });
+          const body = rect(box.closest('.pg-body'));
+          const b = rect(box);
+          return { ...res, n: cards.length, lines: paths.length, overlaps, crossings, ends,
+            inPage: b.top >= body.top - 1 && b.bottom <= body.bottom + 1 && b.left >= body.left - 1 && b.right <= body.right + 1,
+            k: box.style.getPropertyValue('--k') };
+        });
+        await page.close();
+        const tag = `${n} أفكار × ${items}${long ? ' طويلة' : ''} (${lang})`;
+        assert.deepEqual(errors, [], tag);
+        assert.equal(r.err, '', tag);
+        assert.equal(r.hiddenTree, 0, `${tag}: ما يبقى شي مخفي بالملف`);
+        if (long) {
+          assert.equal(r.radial, 0, `${tag}: كبيرة على صفحة → شجرة`);
+          assert.equal(r.tree, n, tag);
+          continue;
+        }
+        assert.equal(r.radial, 1, tag);
+        assert.equal(r.tree, 0, tag);
+        assert.equal(r.n, n, tag);
+        assert.equal(r.lines, n, `${tag}: خط لكل فكرة`);
+        assert.equal(r.overlaps, 0, `${tag}: بلا تداخل`);
+        assert.equal(r.crossings, 0, `${tag}: الخطوط ما تعبر البطاقات`);
+        assert.equal(r.ends, n, `${tag}: كل خط يوصل لفكرته`);
+        assert.ok(r.inPage, `${tag}: داخل الصفحة`);
+        assert.ok(Number(r.k) >= 0.9, `${tag}: حجم مقروء (${r.k})`);
+      }
     }
   } finally {
     await browser.close();

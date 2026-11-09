@@ -5,7 +5,7 @@ import { splitInline, inlineRuns, blockText, stripMarkup, countWords, uid, isNot
 import { NOTE_TYPES, loadEngine } from './run.js';
 import { buildPdfHtml, buildPdfParts, pdfLangs, fmtDate, fmtDuration, dirOf } from './pdf.js';
 import { pagedRuntime } from './paged.js';
-import { mindMapParts, MINDMAP_CSS, MM_HEAD } from './mindmap.js';
+import { mindMapParts, MINDMAP_CSS, MM_HEAD, layoutMindMaps } from './mindmap.js';
 import { brandAssets } from '../brand.js';
 import { findCandidates, creditLine } from './images.js';
 import * as db from './db.js';
@@ -294,7 +294,15 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
     const art = h('div', { class: 'mm-art', dir });
     art.innerHTML = parts.join(''); // نص الخريطة مُهرَّب بـ mindMapParts
     mapBox.append(h('div', { class: 'blk h2', dir }, h('span', { class: 'txt' }, MM_HEAD[dir === 'ltr' ? 'en' : 'ar'])), art);
+    // الدائرية بالشاشة العريضة والشجرة بالموبايل (app.css)؛ الخطوط تنرسم بعد التخطيط وكل ما يتغير الحجم أو تنزل الخطوط
+    const redraw = () => { try { layoutMindMaps(window); } catch (e) { console.error('mind map lines', e); } };
+    requestAnimationFrame(redraw);
+    mapRO?.disconnect();
+    mapRO = typeof ResizeObserver === 'function' ? new ResizeObserver(() => requestAnimationFrame(redraw)) : null;
+    mapRO?.observe(art);
+    document.fonts?.ready?.then(() => { if (art.isConnected) redraw(); });
   }
+  let mapRO = null;
 
   function renderAll() {
     clear(list);
@@ -578,7 +586,7 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
     frame.onload = async () => {
       const w = frame.contentWindow, d = frame.contentDocument;
       try {
-        pagedRuntime(pagedCfg, w);
+        pagedRuntime(pagedCfg, w, layoutMindMaps);
         const t0 = Date.now();
         while (!d.documentElement.classList.contains('mv-ready') && Date.now() - t0 < 45_000) await new Promise((r) => setTimeout(r, 150));
       } catch { /* نطبع كما هو: قواعد ‎@page‎ تكفي */ }

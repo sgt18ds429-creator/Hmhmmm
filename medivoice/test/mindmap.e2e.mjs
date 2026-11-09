@@ -104,7 +104,32 @@ try {
   await page.evaluate(() => scrollBy(0, -60));
   await page.waitForTimeout(500);
   await shot('mm-site-ar');
-  console.log('✔ ملزمة قديمة: الخريطة انرسمت وانحفظت وتظهر بالعربي');
+  // الموبايل: الشجرة ظاهرة والدائرية مخفية (ضيقة عليها)
+  assert.ok(await art.locator('.mm-root').isVisible(), 'الشجرة بالموبايل');
+  assert.equal(await art.locator('.mmr').isVisible(), false);
+  console.log('✔ ملزمة قديمة: الخريطة انرسمت وانحفظت وتظهر بالعربي (شجرة بالموبايل)');
+
+  // شاشة عريضة: الدائرية بخطوطها (خط لكل فكرة)، والشجرة مخفية
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForFunction(() => document.querySelectorAll('.mm-art .mmr-lines path').length === 4, null, { timeout: 10000 });
+  assert.ok(await art.locator('.mmr').isVisible(), 'الدائرية بالشاشة العريضة');
+  assert.equal(await art.locator('.mm-root').isVisible(), false);
+  const geo = await page.evaluate(() => {
+    const rs = [...document.querySelectorAll('.mm-art .mmr-card, .mm-art .mmr-root')].map((e) => e.getBoundingClientRect());
+    let overlaps = 0;
+    for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {
+      const a = rs[i], b = rs[j];
+      if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlaps++;
+    }
+    return { overlaps, cards: rs.length - 1 };
+  });
+  assert.deepEqual(geo, { overlaps: 0, cards: 4 });
+  await page.locator('.mm-box').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await shot('mm-site-wide');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  console.log('✔ الشاشة العريضة: الخريطة الدائرية بخطوطها وبلا تداخل');
 
   // النسخة الإنجليزية: الخريطة بالإنجليزي
   await page.locator('[data-v="alt"]').click();

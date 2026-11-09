@@ -118,23 +118,191 @@ function inline(s) {
 // الكتلة تبقى باتجاه الخريطة (الحافة الملونة والمحاذاة ثابتة)، والنص نفسه باتجاهه داخلها
 const txt = (n, lang) => { const s = pick(n, lang); return `<span><bdi dir="${dirText(s)}">${inline(s)}</bdi></span>`; };
 
+// أماكن الأفكار حول العنوان (شبكة 3×3، العنوان بالوسط e)، حسب عددها. الترتيب بنفس ترتيب القراءة: الصف الأول من
+// البداية للنهاية (بالعربي من اليمين)، ثم الوسط، ثم الأسفل، فالأفكار تنقرا بتسلسل شرح المحاضرة.
+//   a b c
+//   d e f
+//   g h i
+const SLOTS = { 3: 'bgi', 4: 'acgi', 5: 'bdfgi', 6: 'acdfgi', 7: 'abcdfgi' };
+const ROW = { a: 'up', b: 'up', c: 'up', d: 'mid', f: 'mid', g: 'down', h: 'down', i: 'down' };
+
 /**
- * قطع HTML للخريطة بلغة الملف، كل قطعة عنصر مستقل: العنوان الرئيسي، ثم فرع فرع.
+ * قطع HTML للخريطة بلغة الملف، كل قطعة عنصر مستقل:
+ *  1) الخريطة الدائرية (العنوان بالوسط والأفكار حواليه): الشكل الأساسي.
+ *  2) نفس الخريطة كشجرة (العنوان ثم فرع فرع)، مخفية (mm-alt): تُستعمل إذا الدائرية ما تتسع بصفحة وحدة بالـ PDF،
+ *     أو الشاشة ضيقة بالموقع (الموبايل). layoutMindMaps يختار ويرسم الخطوط.
  * @param {'ar'|'en'} lang
  */
 export function mindMapParts(map, lang) {
   if (!map?.branches?.length) return [];
   const dir = lang === 'en' ? 'ltr' : 'rtl';
   const last = map.branches.length - 1;
+  const n = Math.min(Math.max(map.branches.length, 3), 7);
+  const slots = SLOTS[n];
+  const cards = map.branches.slice(0, 7).map((b, i) => {
+    const [c, s] = PALETTE[i % PALETTE.length];
+    const at = slots[i];
+    return `<div class="mmr-card mmr-${ROW[at]}" style="--c:${c};--s:${s};grid-area:${at}">`
+      + `<div class="mmr-bt">${txt(b, lang)}</div>`
+      + `<ul class="mmr-items">${b.items.map((it) => `<li data-fz="1">${txt(it, lang)}</li>`).join('')}</ul></div>`;
+  }).join('');
+  const radial = `<div class="mm mmr" dir="${dir}"><div class="mmr-grid"><div class="mmr-root">${txt(map.root, lang)}</div>${cards}</div></div>`;
   return [
-    `<div class="mm mm-root" dir="${dir}">${txt(map.root, lang)}</div>`,
+    radial,
+    `<div class="mm mm-root mm-alt" dir="${dir}">${txt(map.root, lang)}</div>`,
     ...map.branches.map((b, i) => {
       const [c, s] = PALETTE[i % PALETTE.length];
-      return `<div class="mm mm-br${i === last ? ' mm-last' : ''}" dir="${dir}" style="--c:${c};--s:${s}">`
+      return `<div class="mm mm-br mm-alt${i === last ? ' mm-last' : ''}" dir="${dir}" style="--c:${c};--s:${s}">`
         + `<div class="mm-bt">${txt(b, lang)}</div>`
         + `<ul class="mm-items">${b.items.map((it) => `<li data-fz="1">${txt(it, lang)}</li>`).join('')}</ul></div>`;
     }),
   ];
+}
+
+/**
+ * يرسم خطوط الخرائط الدائرية بالصفحة (SVG فوق الشبكة، من العنوان لكل فكرة بلونها)، بعد ما يتخطط كل شي.
+ *
+ * الخطوط تمشي بالفراغات بين الصفوف والأعمدة فقط، فما تعبر فوق أي بطاقة:
+ *  - فكرة فوق/تحت العنوان بنفس العمود: خط مستقيم.
+ *  - فكرة بالزاوية: من حافة العنوان العليا/السفلى عمودياً لنص الفراغ بين الصفين، ثم أفقياً لعمودها، ثم لها (زوايا مدورة).
+ *  - فكرة بجانب العنوان: أفقياً من جانبه لها.
+ *
+ * opt.pageHtml (الـ PDF، قبل تقسيم الصفحات): قياس فقط: الخريطة لازم تكون بصفحة وحدة. تكبر لحد 115% إذا فيه مكان، وما تتسع؟ تصغر لحد 90%،
+ * وإذا بعد ما تتسع تتبدل بالشجرة (تكمل بالصفحات بلا قص). بدونه (بعد التقسيم، وبالموقع): رسم الخطوط.
+ *
+ * مكتفية بذاتها (تنحقن نصاً داخل مستند الـ PDF مع pagedRuntime): لا تستعمل شي من خارجها.
+ */
+export function layoutMindMaps(W, opt = {}) {
+  const d = W.document;
+  const NS = 'http://www.w3.org/2000/svg';
+  const boxes = [...d.querySelectorAll('.mmr')];
+  if (!boxes.length) return;
+  if (opt.pageHtml) { fitAll(); return; }
+  for (const box of boxes) draw(box);
+
+  // قبل تقسيم الصفحات: كل خريطة تتقاس داخل صفحة تجريبية بنفس عرض صفحة الـ PDF (المتن الأصلي أعرض منها)
+  function fitAll() {
+    const probe = d.createElement('section');
+    probe.className = 'pg';
+    probe.style.cssText = 'position:absolute;visibility:hidden;left:-99999px;top:0';
+    probe.innerHTML = opt.pageHtml;
+    d.body.append(probe);
+    const body = probe.querySelector('.pg-body');
+    if (!body) { probe.remove(); return; }
+    const bodyH = body.getBoundingClientRect().height;
+    for (const box of boxes) {
+      const alts = [];
+      for (let n = box.nextElementSibling; n && n.classList.contains('mm-alt'); n = n.nextElementSibling) alts.push(n);
+      const mark = d.createComment('mm');
+      box.before(mark);
+      // عنوان «خريطة ذهنية» اللي قبلها ينتقل وياها لنفس الصفحة: يتقاس وياها
+      const head = mark.previousElementSibling && /^H[23]$/.test(mark.previousElementSibling.nodeName) ? mark.previousElementSibling.cloneNode(true) : null;
+      body.replaceChildren(...(head ? [head] : []), box);
+      // أكبر حجم يتسع: الخريطة الصغيرة تكبر شوية حتى تنقرا أريح، والكبيرة تصغر لحد 90% بس (أصغر من هيج ما ينقرا)
+      let fits = false;
+      for (const k of [1.15, 1.07, 1, 0.95, 0.9]) {
+        box.style.setProperty('--k', String(k));
+        if (box.getBoundingClientRect().bottom <= body.getBoundingClientRect().top + bodyH - 6) { fits = true; break; }
+      }
+      mark.replaceWith(box);
+      if (fits) for (const a of alts) a.remove();
+      else {
+        // كبيرة على صفحة: نفس الخريطة كشجرة (تكمل بالصفحات بلا قص)
+        for (const a of alts) a.classList.remove('mm-alt');
+        box.remove();
+      }
+    }
+    probe.remove();
+  }
+
+  function draw(box) {
+    const grid = box.querySelector('.mmr-grid');
+    if (!grid) return;
+    for (const old of grid.querySelectorAll(':scope > .mmr-lines')) old.remove();
+    const g = grid.getBoundingClientRect();
+    const rootEl = grid.querySelector('.mmr-root');
+    if (!rootEl || !(g.width > 0) || !(g.height > 0)) return; // مخفية (شاشة ضيقة)
+    const rel = (el) => { const b = el.getBoundingClientRect(); return { x: b.left - g.left, y: b.top - g.top, w: b.width, h: b.height }; };
+    const r = rel(rootEl);
+    const rcx = r.x + r.w / 2;
+    const gap = parseFloat(W.getComputedStyle(grid).rowGap) || 24;
+    const fs = parseFloat(W.getComputedStyle(grid).fontSize) || 12;
+    const R = Math.max(4, fs * 0.7); // تدوير الزوايا
+    const svg = d.createElementNS(NS, 'svg');
+    svg.setAttribute('class', 'mmr-lines');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('width', String(g.width));
+    svg.setAttribute('height', String(g.height));
+    svg.setAttribute('viewBox', `0 0 ${g.width} ${g.height}`);
+    const f = (v) => Math.round(v * 10) / 10;
+    // خط بزوايا مدورة يمر بنقاط (عمودي/أفقي بالتناوب)
+    const elbow = (pts) => {
+      let dd = `M${f(pts[0][0])} ${f(pts[0][1])}`;
+      for (let i = 1; i < pts.length - 1; i++) {
+        const [px, py] = pts[i - 1], [cx, cy] = pts[i], [nx, ny] = pts[i + 1];
+        const r1 = Math.min(R, Math.hypot(cx - px, cy - py) / 2, Math.hypot(nx - cx, ny - cy) / 2);
+        const ax = cx - Math.sign(cx - px) * r1, ay = cy - Math.sign(cy - py) * r1;
+        const bx = cx + Math.sign(nx - cx) * r1, by = cy + Math.sign(ny - cy) * r1;
+        dd += ` L${f(ax)} ${f(ay)} Q${f(cx)} ${f(cy)} ${f(bx)} ${f(by)}`;
+      }
+      const e = pts[pts.length - 1];
+      return `${dd} L${f(e[0])} ${f(e[1])}`;
+    };
+    const cards = [...grid.querySelectorAll('.mmr-card')];
+    // أكثر من فكرة تطلع من نفس حافة العنوان: كل وحدة من نقطة مختلفة
+    const side = (c) => {
+      const p = rel(c.querySelector('.mmr-bt'));
+      const pcx = p.x + p.w / 2;
+      return Math.abs(pcx - rcx) < r.w / 2 ? 0 : (pcx > rcx ? 1 : -1);
+    };
+    for (const card of cards) {
+      const bt = card.querySelector('.mmr-bt');
+      const p = rel(bt);
+      const pcx = p.x + p.w / 2;
+      const color = W.getComputedStyle(card).getPropertyValue('--c').trim() || '#6d28d9';
+      const up = card.classList.contains('mmr-up');
+      const down = card.classList.contains('mmr-down');
+      const sd = side(card);
+      let pts;
+      let start;
+      if (up || down) {
+        const sy = up ? r.y : r.y + r.h;
+        const ey = up ? p.y + p.h : p.y;
+        if (sd === 0) {
+          start = [rcx, sy];
+          pts = [start, [rcx, ey]];
+        } else {
+          const sx = rcx + sd * r.w * 0.3;
+          const gy = up ? ey + gap / 2 : ey - gap / 2; // نص الفراغ بين الصفين
+          start = [sx, sy];
+          pts = [start, [sx, gy], [pcx, gy], [pcx, ey]];
+        }
+      } else {
+        const sx = sd > 0 ? r.x + r.w : r.x;
+        const ex = sd > 0 ? p.x : p.x + p.w;
+        const sy = r.y + r.h / 2;
+        const ey = p.y + p.h / 2;
+        start = [sx, sy];
+        const mx = (sx + ex) / 2;
+        pts = Math.abs(ey - sy) < 1 ? [start, [ex, ey]] : [start, [mx, sy], [mx, ey], [ex, ey]];
+      }
+      const path = d.createElementNS(NS, 'path');
+      path.setAttribute('d', elbow(pts));
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', color);
+      path.setAttribute('stroke-width', String(f(Math.max(2, fs * 0.2))));
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('stroke-linejoin', 'round');
+      svg.append(path);
+      const dot = d.createElementNS(NS, 'circle');
+      dot.setAttribute('cx', String(f(start[0])));
+      dot.setAttribute('cy', String(f(start[1])));
+      dot.setAttribute('r', String(f(Math.max(2.5, fs * 0.28))));
+      dot.setAttribute('fill', color);
+      svg.append(dot);
+    }
+    grid.prepend(svg);
+  }
 }
 
 /** الرسم نفسه (الموقع والـ PDF). الأحجام بـ em: تتبع حجم خط المكان */
@@ -166,4 +334,26 @@ export const MINDMAP_CSS = `
 .mm-items > li > span { display: block; padding: .42em .75em; border-radius: .5em; background: var(--s); border-inline-start: .26em solid var(--c);
   color: #1e1631; font-size: .94em; line-height: 1.5; }
 .mm-t { color: var(--c, #6d28d9); font-weight: 700; unicode-bidi: isolate; }
+
+/* الخريطة الدائرية: العنوان بالوسط والأفكار حواليه بشبكة 3×3 (الخطوط يرسمها layoutMindMaps) */
+.mmr { margin-top: .5em; break-inside: avoid; page-break-inside: avoid; }
+.mmr-grid { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .92fr) minmax(0, 1fr);
+  grid-template-areas: "a b c" "d e f" "g h i"; column-gap: 1.7em; row-gap: 2.7em; align-items: center; }
+.mmr-lines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 0; }
+.mmr-root { grid-area: e; position: relative; z-index: 1; justify-self: stretch; align-self: center; box-sizing: border-box;
+  padding: .85em 1em; border-radius: 1.2em; text-align: center; color: #fff; font-weight: 700; font-size: 1.14em; line-height: 1.45;
+  background: linear-gradient(135deg, #2e1065, #6d28d9 68%, #8b5cf6); }
+.mmr-root > span { display: block; }
+.mmr-card { position: relative; z-index: 1; display: flex; flex-direction: column; gap: .36em; min-width: 0; }
+.mmr-up { flex-direction: column-reverse; align-self: end; }
+.mmr-down { align-self: start; }
+.mmr-mid { align-self: center; }
+.mmr-bt { padding: .58em .8em; border-radius: .8em; background: var(--c); color: #fff; font-weight: 700; text-align: center; line-height: 1.38; }
+.mmr-bt > span { display: block; }
+.mmr-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .32em; }
+.mm .mmr-items > li { margin: 0; padding: .4em .7em; border-radius: .55em; background: var(--s); color: #1e1631; font-size: .9em; line-height: 1.45;
+  break-inside: avoid; counter-increment: none; }
+.mm .mmr-items > li::before, .mm .mmr-items > li::after { content: none; display: none; }
+.mmr-items > li > span { display: block; }
+.mmr-bt .mm-t, .mmr-root .mm-t { color: #fff; text-decoration: underline; text-decoration-thickness: .06em; text-underline-offset: .22em; }
 `;

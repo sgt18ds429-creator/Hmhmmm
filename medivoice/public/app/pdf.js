@@ -12,7 +12,7 @@
 import { inlineRuns, blockText, stripMarkup, isNotes, MODE_LABEL } from './text.js';
 import { creditLine } from './images.js';
 import { pagedRuntime } from './paged.js';
-import { mindMapParts, MINDMAP_CSS, MM_HEAD } from './mindmap.js';
+import { mindMapParts, MINDMAP_CSS, MM_HEAD, layoutMindMaps } from './mindmap.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const cssStr = (s) => String(s ?? '').replace(/[\\"\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -178,6 +178,8 @@ th .t, .en th .t { color: #fff; }
 /* الخريطة الذهنية بآخر الملزمة (mindmap.js) */
 ${MINDMAP_CSS}
 .mm { font-size: 9.6pt; line-height: 1.5; margin: 0; }
+.mmr { font-size: calc(10pt * var(--k, 1)); }
+.mm-alt { display: none !important; }
 .mm-head { margin-bottom: 3mm; }
 .gloss { table-layout: fixed; font-size: 9.7pt; line-height: 1.7; }
 .gloss th.en { width: 30%; }
@@ -404,7 +406,7 @@ ${mcqs.map((b, i) => { const t = tx(b); const ql = dirOf(t.q) === 'ltr' ? MQ.en.
   const headLogo = brand.head || brand.logoSmall || logoUrl;
   const pageHead = `<header class="pg-head"><span class="pg-title" dir="${dirOf(title)}">${esc(plainTitle)}</span><span class="pg-brand" dir="rtl"><img src="${esc(headLogo)}" alt="">ميدي فويز</span></header><div class="pg-body"></div><footer class="pg-foot"><b class="pg-num"></b><i class="pg-total"></i></footer>`;
   const pagedCfg = { dir, firstPage: 2, fonts: PAGED_FONTS, pagedCss: PAGED_CSS, pageHtml: pageHead };
-  const paged = opts.paged === true ? `<script>(${pagedRuntime.toString()})(${scriptJson(pagedCfg)});</script>` : '';
+  const paged = opts.paged === true ? `<script>(${pagedRuntime.toString()})(${scriptJson(pagedCfg)}, null, ${layoutMindMaps.toString()});</script>` : '';
   const kindLabel = notes ? `${MODE_LABEL[meta.mode] || 'Notes'} · ${both ? 'AR + EN' : T.tag}` : (fileLang === 'en' ? 'Lecture transcript' : 'ملزمة محاضرة');
   const audit = doc.stats?.audit || (doc.stats?.gate && !doc.stats.gate.onOpen);
   // العلامة على الغلاف بلا مربعها (صورة بشفافية، لا قناع CSS)، والعلامة الكبيرة الخافتة خلف البطاقات المعتمة

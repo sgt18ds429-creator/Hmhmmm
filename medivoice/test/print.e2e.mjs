@@ -56,12 +56,15 @@ if (shot && res) {
   const f = page.frames().find((x) => x !== page.mainFrame());
   const info = await f.evaluate(() => ({
     pages: document.querySelectorAll('.pg').length,
-    mindMapBranches: document.querySelectorAll('.mm-br').length,
+    mindMapBranches: document.querySelectorAll('.mm-br, .mmr-card').length,
+    mindMapLines: document.querySelectorAll('.mmr-lines path').length,
+    hiddenLeft: document.querySelectorAll('.mm-alt').length,
     // ما في شي طالع برا صفحته (مقصوص)
     overflow: [...document.querySelectorAll('.pg-body')].filter((b) => [...b.children].some((c) => c.getBoundingClientRect().bottom > b.getBoundingClientRect().bottom + 1)).length,
   }));
   console.log('pages in frame', JSON.stringify(info));
   if (info.overflow) { console.log('✘ محتوى طالع برا الصفحة'); process.exitCode = 1; }
+  if (info.hiddenLeft) { console.log('✘ شجرة مخفية باقية بالملف'); process.exitCode = 1; }
 }
 await browser.close();
 await fetch(`${BASE}/api/admin/codes/${created[0]}`, { method: 'DELETE', headers: { ...J, cookie: adm } });

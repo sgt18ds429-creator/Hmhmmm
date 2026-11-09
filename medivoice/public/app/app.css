@@ -477,5 +477,13 @@
 .mm-art { font-size: 0.86rem; line-height: 1.5; margin-top: 12px; }
 .mm-art .mm-root > span { max-width: 100%; }
 @media (max-width: 420px) { .mm-art { font-size: 0.8rem; } .mm-art .mm-br { grid-template-columns: minmax(0, 36%) minmax(0, 1fr); column-gap: 1.4em; } }
+/* الدائرية تحتاج عرض: بالشاشة العريضة الدائرية، وبالموبايل نفس الخريطة كشجرة (تنقرا بدون تكبير) */
+.mm-art { container-type: inline-size; }
+.mm-art .mmr { display: none; }
+@container (min-width: 600px) {
+  .mm-art .mmr { display: block; }
+  .mm-art .mm-alt { display: none; }
+}
+.mm-art .mmr-root, .mm-art .mmr-bt { box-shadow: 0 3px 10px rgba(30, 20, 60, 0.14); }
 .mm-art .mm-root > span { box-shadow: 0 4px 12px rgba(76, 29, 149, 0.22); }
 .mm-art .mm-bt > span { box-shadow: 0 3px 8px rgba(30, 20, 60, 0.14); }
