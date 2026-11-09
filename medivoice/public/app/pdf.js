@@ -12,6 +12,7 @@
 import { inlineRuns, blockText, stripMarkup, isNotes, MODE_LABEL } from './text.js';
 import { creditLine } from './images.js';
 import { pagedRuntime } from './paged.js';
+import { mindMapParts, MINDMAP_CSS, MM_HEAD } from './mindmap.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const cssStr = (s) => String(s ?? '').replace(/[\\"\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -174,6 +175,10 @@ th .t, .en th .t { color: #fff; }
 .answers td { padding: 1.7mm 2.6mm; vertical-align: top; border-bottom: .25mm solid #ebe5fa; }
 .answers td.n { width: 10mm; font: 600 9.5pt 'IBM Plex Sans', sans-serif; color: #5b21b6; }
 .answers td.a { width: 11mm; font: 700 10pt 'IBM Plex Sans', 'IBM Plex Sans Arabic', sans-serif; color: #2a1a4d; text-align: center; }
+/* الخريطة الذهنية بآخر الملزمة (mindmap.js) */
+${MINDMAP_CSS}
+.mm { font-size: 9.6pt; line-height: 1.5; margin: 0; }
+.mm-head { margin-bottom: 3mm; }
 .gloss { table-layout: fixed; font-size: 9.7pt; line-height: 1.7; }
 .gloss th.en { width: 30%; }
 .gloss th.ar { width: 24%; }
@@ -361,11 +366,20 @@ ${mcqs.map((b, i) => { const t = tx(b); const ql = dirOf(t.q) === 'ltr' ? MQ.en.
 </table>`;
   };
 
-  // الملف بلغتين: كل جزء أسئلته بلغته بعده. الملف بلغة واحدة: الأسئلة بآخره
+  // الخريطة الذهنية بلغة كل ملف (doc.mindmap فيها اللغتين)، بصفحة جديدة بعد الأسئلة
+  const mapSection = (lang) => {
+    const parts = notes ? mindMapParts(doc.mindmap, lang) : [];
+    if (!parts.length) return '';
+    const en = lang === 'en', d = en ? 'ltr' : 'rtl';
+    return `<h2 class="plain${en ? ' en' : ''} section-break mm-head" dir="${d}" data-dir="${d}"><span class="hx">${MM_HEAD[en ? 'en' : 'ar']}</span></h2>\n${parts.join('\n')}`;
+  };
+
+  // الملف بلغتين: كل جزء أسئلته وخريطته بلغته بعده. الملف بلغة واحدة: الأسئلة ثم الخريطة بآخره
   const body = both
-    ? [partBanner(mainLang, ''), ...renderPart(doc.blocks, mainLang), mcqSection(mainLang), partBanner(alt.lang, alt.title || ''), ...renderPart(alt.blocks, alt.lang), mcqSection(alt.lang)]
+    ? [partBanner(mainLang, ''), ...renderPart(doc.blocks, mainLang), mcqSection(mainLang), mapSection(mainLang),
+      partBanner(alt.lang, alt.title || ''), ...renderPart(alt.blocks, alt.lang), mcqSection(alt.lang), mapSection(alt.lang)]
     : altOnly ? renderPart(alt.blocks, alt.lang) : renderPart(doc.blocks, mainLang);
-  const mcqHtml = both ? '' : mcqSection(fileLang);
+  const mcqHtml = both ? '' : mcqSection(fileLang) + mapSection(fileLang);
 
   const terms = doc.terms || [];
   const gloss = terms.length ? `

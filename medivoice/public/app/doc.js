@@ -5,6 +5,7 @@ import { splitInline, inlineRuns, blockText, stripMarkup, countWords, uid, isNot
 import { NOTE_TYPES, loadEngine } from './run.js';
 import { buildPdfHtml, buildPdfParts, pdfLangs, fmtDate, fmtDuration, dirOf } from './pdf.js';
 import { pagedRuntime } from './paged.js';
+import { mindMapParts, MINDMAP_CSS, MM_HEAD } from './mindmap.js';
 import { brandAssets } from '../brand.js';
 import { findCandidates, creditLine } from './images.js';
 import * as db from './db.js';
@@ -282,27 +283,55 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
     }
     list.querySelector(`[data-id="${b.id}"]`)?.remove();
   }
+  // الخريطة الذهنية بآخر الملزمة، بلغة النسخة المعروضة (نفس رسم الـ PDF: mindmap.js)
+  if (!document.getElementById('mv-mm-css')) document.head.append(h('style', { id: 'mv-mm-css' }, MINDMAP_CSS));
+  const mapBox = h('div', { class: 'mm-box' });
+  function paintMap() {
+    clear(mapBox);
+    const parts = isNotes(doc.meta?.mode) ? mindMapParts(doc.mindmap, viewLang() === 'en' ? 'en' : 'ar') : [];
+    if (!parts.length) return;
+    const dir = viewLang() === 'en' ? 'ltr' : 'rtl';
+    const art = h('div', { class: 'mm-art', dir });
+    art.innerHTML = parts.join(''); // نص الخريطة مُهرَّب بـ mindMapParts
+    mapBox.append(h('div', { class: 'blk h2', dir }, h('span', { class: 'txt' }, MM_HEAD[dir === 'ltr' ? 'en' : 'ar'])), art);
+  }
+
   function renderAll() {
     clear(list);
     list.dir = view === 'alt' ? (doc.alt.lang === 'en' ? 'ltr' : 'rtl') : (mainLang === 'en' ? 'ltr' : 'rtl');
     for (const b of currentBlocks()) { if (!b.id) b.id = uid(); list.append(blockEl(b)); }
+    paintMap();
   }
   renderAll();
 
-  // ملزمة High-Yield انعملت قبل ما تصير الأسئلة بلغتين: أسئلتها تنترجم للعربي مرة وحدة بالخلفية عند فتحها وتنحفظ
-  // (نفس ترتيب الخيارات، فمفتاح الإجابات ما يتغير). إذا ما نجحت تبقى بالإنجليزية وتنجرب بالفتحة الجاية
+  // ملزمة انعملت قبل الإضافات الجديدة: تكمل بالخلفية مرة وحدة عند فتحها وتنحفظ، والطالب يكمل قراءته عادي:
+  //  - أسئلة High-Yield تنترجم للعربي (نفس ترتيب الخيارات، فمفتاح الإجابات ما يتغير)
+  //  - الخريطة الذهنية تنرسم من الملزمة نفسها
+  // ما نجحت؟ تبقى كما هي وتنجرب بالفتحة الجاية (الخريطة: مرتين بس، حتى ما تاكل حصة الطالب بلا فائدة)
   const untranslated = () => doc.blocks.filter((b) => b.t === 'mcq' && !b.ar);
-  if (doc.meta?.mode === 'highyield' && untranslated().length && pdfLangs(doc).includes('ar') && !mem) {
+  const wantAr = doc.meta?.mode === 'highyield' && untranslated().length && pdfLangs(doc).includes('ar');
+  const wantMap = isNotes(doc.meta?.mode) && !doc.mindmap && (doc.meta.mmTries || 0) < 2;
+  if ((wantAr || wantMap) && !mem) {
     (async () => {
       const [caps, m] = await Promise.all([ctx.caps || ctx.loadCaps(), loadEngine()]);
       if (!caps?.gemini && !caps?.groq) return;
-      await m.mcqArabic(new m.Engine(ctx.io, caps), untranslated());
-      if (untranslated().length === doc.blocks.filter((b) => b.t === 'mcq').length) return;
-      save();
-      if (!el.isConnected) return;
-      if (viewLang() !== 'en') renderAll();
-      ctx.toast('صارت أسئلة الاختيار بالعربي بالنسخة العربية.', 'ok');
-    })().catch((e) => console.error('mcq ar', e));
+      const engine = new m.Engine(ctx.io, caps);
+      if (wantAr) {
+        await m.mcqArabic(engine, untranslated()).catch((e) => console.error('mcq ar', e));
+        if (untranslated().length < doc.blocks.filter((b) => b.t === 'mcq').length) {
+          save();
+          if (el.isConnected && viewLang() !== 'en') renderAll();
+          if (el.isConnected) ctx.toast('صارت أسئلة الاختيار بالعربي بالنسخة العربية.', 'ok');
+        }
+      }
+      if (wantMap) {
+        const map = await m.mindMap(engine, doc.meta, doc.blocks, pdfLangs(doc)).catch((e) => { console.error('mind map', e); return null; });
+        if (map) doc.mindmap = map;
+        else doc.meta.mmTries = (doc.meta.mmTries || 0) + 1;
+        save();
+        if (map && el.isConnected) { paintMap(); ctx.toast('انضافت خريطة ذهنية بآخر الملزمة.', 'ok'); }
+      }
+    })().catch((e) => console.error('lecture extras', e));
   }
 
   function blockMenu(b) {
@@ -407,7 +436,7 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
   }
   paintGloss();
 
-  paper.append(list, hint, gloss);
+  paper.append(list, mapBox, hint, gloss);
   el.append(paper,
     h('div', { class: 'fab' }, h('button', { class: 'btn', onclick: () => exportPdf() }, icon('download'), 'تحميل الملزمة PDF')));
   if (fresh) ctx.toast('الملزمة جاهزة. راجعها ثم حمّلها PDF.', 'ok');

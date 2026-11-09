@@ -1,6 +1,7 @@
 // اختبار التسجيل المباشر بالمتصفح (ليس من اختبارات node --test): المايكروفون يُغذّى بملف WAV، يُسجَّل، يتحوّل لملزمة.
 //   BASE=... ADMIN_PW=... GEMINI_KEY=... GROQ_KEY=... node test/record.e2e.mjs <mic.wav> <shots-dir> [ثواني التسجيل]
 import { chromium } from 'playwright';
+import { chromePath } from './chrome.mjs';
 import path from 'node:path';
 import { BASE } from './browser.mjs';
 const [wav, shots, secs = '45'] = process.argv.slice(2);
@@ -9,7 +10,7 @@ const login = await fetch(`${BASE}/api/admin/login`, { method: 'POST', headers: 
 const adm = (login.headers.get('set-cookie') || '').split(';')[0];
 const { created } = await (await fetch(`${BASE}/api/admin/codes`, { method: 'POST', headers: { ...J, cookie: adm }, body: JSON.stringify({ label: 'اختبار التسجيل' }) })).json();
 const browser = await chromium.launch({
-  executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome',
+  executablePath: chromePath() || undefined,
   proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } : undefined,
   args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${path.resolve(wav)}%noloop`, '--autoplay-policy=no-user-gesture-required'],
 });

@@ -728,6 +728,31 @@ ${JSON.stringify({ questions })}
   return { system, user };
 }
 
+/**
+ * خريطة ذهنية للمحاضرة من نص الملزمة النهائي، بلغتين في رد واحد (نفس الفروع بالضبط بالعربي والإنجليزي).
+ * @param outline نص الملزمة مختصراً (العناوين بـ ## والنقاط)
+ */
+export function mindMapPrompt(meta, outline) {
+  const system = 'You build exam-revision mind maps for medical university students from their lecture notes. Every node is written in English and in Modern Standard Arabic. Reply with JSON only.';
+  const user = `Build ONE mind map that covers the whole lecture below${meta?.subject ? ` (subject: ${meta.subject})` : ''}${meta?.title ? ` (lecture: ${meta.title})` : ''}.
+
+Rules:
+- root: the lecture's main topic, at most 6 words.
+- branches: the 4 to 7 main themes of the lecture, in the order they are taught, each at most 5 words. Together they must cover the whole lecture, not only the beginning.
+- items: 2 to 5 per branch: the key exam facts of that theme (definitions, causes, signs, numbers, steps, comparisons), each a short phrase of at most 12 words, not a full paragraph.
+- Use ONLY what the notes say. Do not add facts, do not invent numbers.
+- Every node has "en" and "ar". "en" is English. "ar" is clear Modern Standard Arabic (no dialect) with every medical/scientific term kept in English inside [[ ]], exactly like the notes do (e.g. "علامة [[meniscus sign]] تدل على [[pleural effusion]]"). A node that is only a term may be just "[[term]]" in "ar".
+- Same branches and items, same order, in both languages.
+
+Lecture notes:
+<<<
+${outline}
+>>>
+
+Output: {"root":{"en":"...","ar":"..."},"branches":[{"en":"...","ar":"...","items":[{"en":"...","ar":"..."}]}]}`;
+  return { system, user };
+}
+
 /** أسطر من ملزمة عربية فيها كلام عامي أو خطاب للطلبة: تُعاد بالفصحى سطراً بسطر. */
 export function formalizePrompt(lines) {
   const system = 'أنت محرر لغوي لملزمات طبية جامعية. تعيد صياغة الأسطر المكتوبة بالعامية العراقية أو بلهجة المحاضر أو التي تخاطب الطلبة، بعربية فصحى أكاديمية واضحة. أجب بصيغة JSON فقط.';

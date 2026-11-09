@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { chromePath } from './chrome.mjs';
 import { inflateSync } from 'node:zlib';
 import { buildPdfHtml, buildPdfParts, pdfLangs } from '../public/app/pdf.js';
 
@@ -46,8 +47,18 @@ function sampleDoc(mode = 'notes', { alt = true } = {}) {
     alt: alt ? { lang: 'en', title: 'Fundamentals of Chest X-ray Reading', blocks: altBlocks } : undefined,
     terms: [{ en: 'pleural effusion', ar: 'انصباب جنبي', def: 'تجمع سائل في الحيز الجنبي.' }],
     stats: { words: 911, audit: { fixes: 1, added: 0 }, gate: { repeats: 0 } },
+    mindmap: mode === 'transcript' ? undefined : MINDMAP,
   };
 }
+
+const MINDMAP = {
+  root: { en: 'Chest X-ray basics', ar: 'أساسيات [[chest X-ray]]' },
+  branches: [
+    { en: 'Projections', ar: 'المساقط', items: [{ en: '[[PA view]] is the standard', ar: 'المسقط [[PA view]] هو المعيار' }, { en: '[[AP view]] magnifies the heart', ar: 'المسقط [[AP view]] يكبّر القلب' }] },
+    { en: 'Reading steps', ar: 'خطوات القراءة', items: [{ en: 'Check image quality first', ar: 'التأكد من جودة الصورة أولاً' }, { en: 'Then the [[mediastinum]]', ar: 'ثم [[mediastinum]]' }, { en: 'Then both lungs', ar: 'ثم الرئتان' }] },
+    { en: 'Common findings', ar: 'الموجودات الشائعة', items: [{ en: '[[Pleural effusion]]', ar: '[[Pleural effusion]]' }] },
+  ],
+};
 
 /** كل CSS الملف: كتل <style>، وسمات style، وما يضيفه مقسّم الصفحات */
 function cssOf(html, pagedCfg) {
@@ -78,6 +89,42 @@ test('تنسيق الملزمة بلا ظلال مموّهة ولا أقنعة �
       assert.doesNotMatch(html, /class="mk\b/, `${mode}/${lang}: علامة بقناع CSS`);
     }
   }
+});
+
+test('الخريطة الذهنية بآخر كل ملف بلغته: العربي بالعربي والإنجليزي بالإنجليزي، والملف بلغتين بعد كل جزء، والنص المفرّغ بلاها', () => {
+  for (const mode of ['notes', 'highyield']) {
+    const doc = sampleDoc(mode);
+    const ar = buildPdfHtml(doc, { brand: BRAND, lang: 'ar' });
+    assert.match(ar, /خريطة ذهنية للمحاضرة/);
+    assert.match(ar, /class="mm mm-root" dir="rtl"/);
+    assert.match(ar, /خطوات القراءة/);
+    assert.match(ar, /<b class="mm-t" dir="ltr">mediastinum<\/b>/, 'المصطلح بالإنجليزية داخل الخريطة العربية');
+    assert.doesNotMatch(ar, /Lecture mind map|Reading steps/);
+    assert.equal((ar.match(/class="mm mm-br/g) || []).length, 3, 'كل فرع عنصر مستقل');
+    assert.equal((ar.match(/class="mm mm-br mm-last"/g) || []).length, 1);
+    // الخريطة بعد الأسئلة وقبل القاموس
+    if (mode === 'highyield') assert.ok(ar.indexOf('مفتاح الإجابات') < ar.indexOf('خريطة ذهنية للمحاضرة'));
+    assert.ok(ar.indexOf('خريطة ذهنية للمحاضرة') < ar.indexOf('قاموس'), 'قبل القاموس');
+
+    const en = buildPdfHtml(doc, { brand: BRAND, lang: 'en' });
+    assert.match(en, /Lecture mind map/);
+    assert.match(en, /class="mm mm-root" dir="ltr"/);
+    assert.match(en, /Reading steps/);
+    assert.doesNotMatch(en, /خريطة ذهنية للمحاضرة|خطوات القراءة/);
+
+    const both = buildPdfHtml(doc, { brand: BRAND });
+    const a = both.indexOf('خريطة ذهنية للمحاضرة'), e = both.indexOf('Lecture mind map'), part = both.indexOf('English edition');
+    assert.ok(a > 0 && a < part && e > part, 'كل جزء خريطته بعده');
+  }
+  assert.doesNotMatch(buildPdfHtml({ ...sampleDoc('transcript'), mindmap: MINDMAP }, { brand: BRAND }), /class="mm mm-root"/, "النص المفرّغ بلا خريطة");
+  // عقدة ناقصة الترجمة: تظهر باللغة الثانية بدل ما تضيع
+  const doc = sampleDoc('notes');
+  doc.mindmap = structuredClone(MINDMAP);
+  doc.mindmap.branches[1].items[2].ar = '';
+  assert.match(buildPdfHtml(doc, { brand: BRAND, lang: 'ar' }), /Then both lungs/);
+  // ملزمة قديمة بلا خريطة: الملف كما هو
+  delete doc.mindmap;
+  assert.doesNotMatch(buildPdfHtml(doc, { brand: BRAND, lang: 'ar' }), /class="mm mm-root"|خريطة ذهنية للمحاضرة/);
 });
 
 test('تنزيل كل لغة وحدها: العربية بمصطلحاتها، والإنجليزية وحدها، والاثنتان', () => {
@@ -145,7 +192,7 @@ function pdfText(buf) {
   return out.join('\n');
 }
 
-const CHROME = '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
+const CHROME = chromePath();
 test('ملف PDF مطبوع من Chromium بلا أقنعة شفافية ولا أنماط مزج (ما يشوّه العرض على iPhone)', { skip: !existsSync(CHROME) && 'Chromium غير مثبت', timeout: 120_000 }, async () => {
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ executablePath: CHROME });

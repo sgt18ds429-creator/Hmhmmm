@@ -470,3 +470,12 @@
 /* مستوى الحركة */
 :root[data-motion='light'] .slab .glyph path { animation: none; stroke-dashoffset: 0; }
 :root[data-motion='light'] .stages li.on::before { animation: none; }
+
+/* الخريطة الذهنية بآخر الملزمة (الرسم نفسه بـ mindmap.js) */
+.mm-box:empty { display: none; }
+.mm-box { margin-top: 8px; }
+.mm-art { font-size: 0.86rem; line-height: 1.5; margin-top: 12px; }
+.mm-art .mm-root > span { max-width: 100%; }
+@media (max-width: 420px) { .mm-art { font-size: 0.8rem; } .mm-art .mm-br { grid-template-columns: minmax(0, 36%) minmax(0, 1fr); column-gap: 1.4em; } }
+.mm-art .mm-root > span { box-shadow: 0 4px 12px rgba(76, 29, 149, 0.22); }
+.mm-art .mm-bt > span { box-shadow: 0 3px 8px rgba(30, 20, 60, 0.14); }

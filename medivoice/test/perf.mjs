@@ -1,7 +1,8 @@
 // قياس سرعة الفتح على هاتف متوسط (شبكة 4G ومعالج أبطأ 4 مرات): BASE=... node test/perf.mjs <out-dir> [--warm]
 import { chromium } from 'playwright';
+import { chromePath } from './chrome.mjs';
 const BASE = process.env.BASE || 'https://medivoice.nukhba-uni.workers.dev';
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' });
+const browser = await chromium.launch({ executablePath: chromePath() || undefined });
 const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36' });
 const page = await context.newPage();
 const cdp = await context.newCDPSession(page);

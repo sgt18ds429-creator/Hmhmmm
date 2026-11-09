@@ -10,7 +10,8 @@ const dataUrl = async (f) => `data:image/png;base64,${(await readFile(new URL(`.
 const brand = { logo: await dataUrl('logo.png'), logoSmall: await dataUrl('logo-96.png'), mark: await dataUrl('mark.png'), mic: await dataUrl('mark-mic.png') };
 const html = buildPdfHtml(doc, { paged: true, brand });
 await writeFile(out.replace(/\.pdf$/, '.html'), html);
-const exe = ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome'].find((p) => existsSync(p));
+const { chromePath } = await import('../test/chrome.mjs');
+const exe = chromePath();
 const browser = await chromium.launch(exe ? { executablePath: exe, proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined } : {});
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));

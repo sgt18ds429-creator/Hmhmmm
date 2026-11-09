@@ -4,6 +4,7 @@
 
 import { chunkAudio, probeAudio, compressChunk, resetCompression, AudioError, chunkSize, chunkBlob } from './chunker.js';
 import { bytesToBase64 } from './memfile.js';
+import { normalizeMindMap, mindMapComplete, mergeMindMaps } from './mindmap.js';
 import {
   cleanWhisper, pickCut, wordsBetween, wordsToText, splitByWords, parseMarkup, joinChunks, blocksToMarkup,
   countWords, tokens, collectTerms, blockText, stripMarkup, parseJsonLoose, uid, langOf, termsIn, textHash, normalize, isNotes, repetitionScore, collapseMarkup, collapseRepeats, collapseCycles, sharedWords,
@@ -12,7 +13,7 @@ import {
 import {
   whisperPrompt, audioPrompt, cleanupPrompt, mergeTranscriptsPrompt, glossaryPrompt, figuresPrompt, translatePrompt, translateExtrasPrompt,
   notesPlanPrompt, notesSectionPrompt, reviewPrompt, proofreadPrompt, figureTextPickPrompt, formalizePrompt,
-  reviewNotesPrompt, mcqPrompt, mcqTranslatePrompt, mcqArabicPrompt, mcqCheckPrompt, figuresBatchPrompt, slideFiguresPrompt,
+  reviewNotesPrompt, mcqPrompt, mcqTranslatePrompt, mcqArabicPrompt, mcqCheckPrompt, mindMapPrompt, figuresBatchPrompt, slideFiguresPrompt,
 } from './prompts.js';
 import { findCandidates } from './images.js';
 
@@ -1434,9 +1435,14 @@ export async function complete(doc, engine, { io, emit = () => {}, review = fals
   }
   // ملف العربية أسئلته بالعربي وملف الإنجليزية بالإنجليزي: نسخة عربية لكل سؤال (b.ar) بالتوازي مع إكمال الترجمة
   const arMcq = qs && (lang === 'ar' || translating) ? safe(mcqArabic(engine, qs)) : null;
+  // الخريطة الذهنية بآخر الملزمة (من الشرح النهائي بعد المراجعة)، بالتوازي أيضاً. إضافة: تتأخر الملزمة؟ تنترك
+  const needs = [...new Set([lang === 'en' ? 'en' : 'ar', ...(translating ? ['ar', 'en'] : [])])];
+  const map = isNotes(mode) && !engine.late(1.2) ? safe(mindMap(engine, doc.meta, body, needs)) : null;
   if (tr) await safe(finishAlt(doc, engine, tr, kp || [], body));
   else doc.alt = null;
   await arMcq;
+  const mm = await map;
+  if (mm) doc.mindmap = mm;
   // الترجمة لا تسقط بصمت: يُبلَّغ الطالب إذا تعذّرت كلها أو بعضها
   if (translating && !doc.alt?.blocks?.length) emit({ type: 'note', code: 'translate_failed' });
   else if (doc.alt?.partial) emit({ type: 'note', code: 'translate_partial' });
@@ -2291,6 +2297,45 @@ export async function mcqArabic(engine, blocks) {
   await ask(items);
   const missing = items.filter((q) => !q.ar);
   if (missing.length && !engine.late(1)) await ask(missing);
+}
+
+/** نص الملزمة مختصراً للخريطة الذهنية: كل العناوين، وكل فقرة بطول يتسع للمحاضرة كلها ضمن الحد */
+export function mindMapOutline(blocks, cap = 16000) {
+  const rows = [];
+  for (const b of blocks) {
+    if (b.t === 'fig' || b.t === 'figreq' || b.t === 'slidereq' || b.t === 'mcq') continue;
+    const text = blockText(b).replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    rows.push(b.t === 'h' ? { head: true, text: `${b.level === 3 ? '###' : '##'} ${text}` } : { text });
+  }
+  const heads = rows.filter((r) => r.head).reduce((n, r) => n + r.text.length + 1, 0);
+  const body = rows.filter((r) => !r.head);
+  const total = body.reduce((n, r) => n + r.text.length + 1, 0);
+  // المحاضرة الطويلة: كل فقرة تُقصّ لنفس الحصة تقريباً (أول الفقرة فيه الفكرة)
+  const each = total + heads > cap && body.length ? Math.max(90, Math.floor((cap - heads) / body.length)) : Infinity;
+  return rows.map((r) => (r.head || r.text.length <= each ? r.text : `${r.text.slice(0, each)}…`)).join('\n');
+}
+
+/**
+ * الخريطة الذهنية للمحاضرة بلغتين (doc.mindmap). طلب واحد؛ إذا ناقصة لغة يحتاجها الملف تُطلب مرة ثانية وتُكمَّل منها.
+ * @param needs اللغات اللي تطلع بيها الملزمة ('ar' / 'en')
+ */
+export async function mindMap(engine, meta, blocks, needs = ['ar', 'en']) {
+  const outline = mindMapOutline(blocks);
+  if (countWords(outline) < 60) return null; // ملزمة قصيرة جداً: ما تحتاج خريطة
+  const ask = async () => {
+    const r = await engine.json({ ...mindMapPrompt(meta, outline), maxTokens: 6000, groqTokens: 4000, prefer: 'gemini' });
+    return normalizeMindMap(r);
+  };
+  let m = await ask().catch((e) => { if (isFatal(e)) throw e; return null; });
+  const full = (x) => needs.every((l) => mindMapComplete(x, l));
+  if (!m || !full(m)) {
+    if (engine.late(1.3)) return m;
+    const again = await ask().catch((e) => { if (isFatal(e)) throw e; return null; });
+    m = m ? mergeMindMaps(m, again) : again;
+    if (again && m && !full(m) && full(again)) m = again;
+  }
+  return m;
 }
 
 /** أسئلة MCQ من الملزمة (للنوع High-Yield): يرجع كتلاً تُلحق بآخر الملزمة، أو null. */

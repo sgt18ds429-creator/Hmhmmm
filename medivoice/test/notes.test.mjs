@@ -65,6 +65,16 @@ function gemResponse(text, finishReason = 'STOP') {
   return { ok: true, status: 200, data: { candidates: [{ content: { parts: [{ text }] }, finishReason }] }, retryAfter: null };
 }
 
+const MINDMAP_REPLY = {
+  root: { en: 'Pneumothorax and pleural effusion', ar: '[[Pneumothorax]] و [[pleural effusion]]' },
+  branches: [
+    { en: 'Pneumothorax', ar: 'استرواح الصدر', items: [{ en: 'Air in the [[pleural space]]', ar: 'هواء في [[pleural space]]' }, { en: '[[Tension pneumothorax]] is an emergency', ar: '[[Tension pneumothorax]] حالة طارئة' }] },
+    { en: 'Pleural effusion', ar: 'الانصباب الجنبي', items: [{ en: '[[Meniscus sign]]', ar: 'علامة [[meniscus sign]]' }, { en: 'First sign: [[blunting]]', ar: 'أول علامة: [[blunting]]' }] },
+    { en: 'Imaging', ar: 'التصوير', items: [{ en: 'Erect [[PA view]]', ar: 'المسقط [[PA view]] واقفاً' }] },
+    { en: 'Imaging', ar: 'تكرار', items: [{ en: 'duplicate branch', ar: 'فرع مكرر' }] },
+  ],
+};
+
 /** io وهمي: يرد على كل نوع طلب حسب نص التعليمات، ويسجّل الطلبات. */
 function makeIO({ section = (user, n) => null, verify = () => ({ choice: 'A', confidence: 0.9, caption: 'تعليق مطابق للصورة' }), plan = null, figPlan = null, proof = null, review = null, mcq = null } = {}) {
   const calls = { plan: 0, section: [], review: 0, glossary: 0, verify: [], proof: 0, audit: [], mcq: 0 };
@@ -120,6 +130,11 @@ function makeIO({ section = (user, n) => null, verify = () => ({ choice: 'A', co
       if (system.includes('ممتحن') || system.includes('examiner')) {
         calls.mcq++;
         return gemResponse(JSON.stringify(mcq ? mcq(user) : { questions: Array.from({ length: 8 }, (_, i) => ({ q: `Question ${i + 1} about [[pneumothorax]]?`, options: ['A', 'B', 'C', 'D'], answer: i % 4, why: 'Because' })) }));
+      }
+      if (system.includes('revision mind maps')) {
+        calls.mindmap = (calls.mindmap || 0) + 1;
+        calls.mindmapUser = user;
+        return gemResponse(JSON.stringify(MINDMAP_REPLY));
       }
       if (system.includes('أسئلة امتحانات الكليات الطبية')) {
         // النسخة العربية من الأسئلة: نفس الترتيب والخيارات
@@ -689,6 +704,72 @@ test('الملزمة بلغتين: نسخة إنجليزية مترجمة بنف
   assert.match(html, /data-dir="ltr"/);
   assert.match(html, /AR \+ EN/);
   assert.ok(html.indexOf('English edition') > html.indexOf('النسخة العربية'));
+  // الخريطة الذهنية: طلب واحد من الشرح النهائي، بلغتين، والفرع المكرر ينشال
+  assert.equal(calls.mindmap, 1);
+  assert.match(calls.mindmapUser, /## استرواح الصدر/, 'الخريطة من عناوين الشرح');
+  assert.equal(doc.mindmap.branches.length, 3);
+  assert.equal(doc.mindmap.branches[0].ar, 'استرواح الصدر');
+  assert.equal(doc.mindmap.branches[0].items[1].en, '[[Tension pneumothorax]] is an emergency');
+  assert.ok(html.indexOf('خريطة ذهنية للمحاضرة') < html.indexOf('English edition') && html.indexOf('Lecture mind map') > html.indexOf('English edition'), 'خريطة كل جزء بلغته بعده');
+});
+
+test('الخريطة الذهنية: الرد يُنظَّف ويُحدّ، الناقص يُكمَّل بطلب ثاني، والرد الفاسد ما يكسر الملزمة', async () => {
+  const { normalizeMindMap, mindMapComplete } = await import('../public/app/mindmap.js');
+  const { mindMap, mindMapOutline } = await import('../public/app/pipeline.js');
+  // تنظيف: حدود العدد والطول، فروع مكررة أو بلا نقاط، ترميز Markdown، لغة خطأ
+  const raw = {
+    root: { en: '**Chest** imaging', ar: 'تصوير الصدر' },
+    branches: [
+      ...Array.from({ length: 9 }, (_, i) => ({ en: `Theme ${i}`, ar: `فرع ${i}`, items: Array.from({ length: 8 }, (_, k) => ({ en: `- fact ${k} of ${i}`, ar: `معلومة ${k}` })) })),
+    ],
+  };
+  raw.branches.splice(1, 0, { en: 'Empty', ar: 'فارغ', items: [] }, { en: 'Theme 0', ar: 'مكرر', items: [{ en: 'x', ar: 'س' }] });
+  const m = normalizeMindMap(raw);
+  assert.equal(m.root.en, 'Chest imaging');
+  assert.equal(m.branches.length, 7, 'أكثر من 7 فروع زحمة');
+  assert.ok(m.branches.every((b) => b.items.length === 5), 'أكثر من 5 نقاط لكل فرع زحمة');
+  assert.equal(m.branches[0].items[0].en, 'fact 0 of 0', 'بلا شرطة القائمة');
+  assert.ok(!m.branches.some((b) => b.en === 'Empty'));
+  assert.equal(m.branches.filter((b) => b.en === 'Theme 0').length, 1);
+  const long = normalizeMindMap({ root: 'x'.repeat(10) + ' word'.repeat(60), branches: [1, 2, 3].map((i) => ({ en: `B${i}`, items: ['short', `${'very long fact '.repeat(30)}[[term`] })) });
+  assert.ok(long.root.en.length <= 91 && long.root.en.endsWith('…'));
+  assert.ok(long.branches[0].items[1].en.length <= 151 && !long.branches[0].items[1].en.includes('[['), 'القص ما يترك [[ مفتوحة');
+  // عربي بمكان الإنجليزي (والعكس) يُعتبر ناقص، والمصطلح وحده مقبول بالعربي
+  const swapped = normalizeMindMap({ root: { en: 'تصوير', ar: 'تصوير الصدر' }, branches: ['A', 'B', 'C'].map((x) => ({ en: x, ar: '[[CT]]', items: [{ en: 'x', ar: 'Imaging only' }] })) });
+  assert.equal(swapped.root.en, '');
+  assert.equal(swapped.root.ar, 'تصوير الصدر');
+  assert.equal(swapped.branches[0].ar, '[[CT]]', 'المصطلح وحده مقبول بالعربي');
+  assert.equal(swapped.branches[0].items[0].ar, '', 'إنجليزي بمكان العربي = ناقص');
+  assert.equal(normalizeMindMap({ root: { en: 'تصوير', ar: 'Imaging' }, branches: swapped.branches }), null, 'عنوان بلا نص صالح');
+  assert.equal(normalizeMindMap({ root: 'T', branches: [1, 2, 3].map(() => ({ en: 'Same', items: ['x'] })) }), null, 'الفروع المكررة تتوحد فتصير أقل من 3');
+  assert.equal(normalizeMindMap({ root: { en: 'T' }, branches: [{ en: 'a', items: ['x'] }] }), null, 'أقل من 3 فروع: بلا خريطة');
+  assert.equal(normalizeMindMap('nonsense'), null);
+  assert.equal(normalizeMindMap(null), null);
+
+  // المحاضرة الطويلة: النص المرسل محدود، وكل العناوين موجودة
+  const blocks = Array.from({ length: 80 }, (_, i) => [{ t: 'h', level: 2, text: `عنوان ${i}` }, { t: 'p', text: 'كلام طويل '.repeat(200) }]).flat();
+  const outline = mindMapOutline(blocks, 16000);
+  assert.ok(outline.length < 22000);
+  assert.ok(outline.includes('## عنوان 0') && outline.includes('## عنوان 79'), 'كل العناوين');
+
+  // الرد الأول ناقص العربية: طلب ثاني يكمله. والرد الفاسد بالمرتين: بلا خريطة وبلا خطأ
+  const body = [{ t: 'h', level: 2, text: 'استرواح الصدر' }, { t: 'p', text: 'شرح طويل عن [[pneumothorax]] '.repeat(30) }];
+  const run = async (replies) => {
+    let n = 0;
+    const io = { sleep: async () => {}, async gemini() { const r = replies[Math.min(n++, replies.length - 1)]; return gemResponse(typeof r === 'string' ? r : JSON.stringify(r)); }, async groq() { return { ok: false, status: 500 }; } };
+    const map = await mindMap(new Engine(io, CAPS), { title: 'T' }, body, ['ar', 'en']);
+    return { map, n };
+  };
+  const enOnly = structuredClone(MINDMAP_REPLY);
+  for (const node of [enOnly.root, ...enOnly.branches.flatMap((b) => [b, ...b.items])]) node.ar = '';
+  const fixed = await run([enOnly, MINDMAP_REPLY]);
+  assert.equal(fixed.n, 2);
+  assert.ok(mindMapComplete(fixed.map, 'ar') && mindMapComplete(fixed.map, 'en'));
+  const broken = await run(['not json at all {{{', '{"root":']);
+  assert.equal(broken.map, null);
+  // ملزمة قصيرة جداً: بلا طلب
+  const tiny = await mindMap(new Engine({ sleep: async () => {}, async gemini() { throw new Error('should not be called'); } }, CAPS), {}, [{ t: 'p', text: 'قصير' }]);
+  assert.equal(tiny, null);
 });
 
 test('حارس التكرار: قسم خرج في حلقة تكرار يُطوى ويُعاد مرة بتنبيه، وبوابة الجودة تحذف الفقرات المكررة', async () => {

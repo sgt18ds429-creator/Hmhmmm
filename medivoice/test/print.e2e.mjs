@@ -14,6 +14,13 @@ const cookie = (act.headers.get('set-cookie') || '').split(';')[0];
 if (process.env.GEMINI_KEY) await fetch(`${BASE}/api/keys`, { method: 'POST', headers: { ...J, cookie }, body: JSON.stringify({ key: process.env.GEMINI_KEY }) });
 const { browser, context, page } = await launch({ mobile: true });
 await context.addInitScript(() => { window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
+// بلا مفتاح حقيقي: الجلسة تُعرض كأن المفتاح مربوط حتى تظهر المحاضرات (الطباعة نفسها ما تحتاج مفتاح)
+if (!process.env.GEMINI_KEY) await page.route(/\/api\/session/, async (route) => {
+  const res = await route.fetch();
+  const j = await res.json().catch(() => null);
+  if (j?.keys) j.keys.gemini = { linked: true, hint: 'AIza…test', count: 1 };
+  await route.fulfill(j ? { response: res, json: j } : { response: res });
+});
 await context.addCookies([{ name: cookie.split('=')[0], value: cookie.split('=')[1], domain: new URL(BASE).hostname, path: '/' }]);
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 page.on('requestfailed', (r) => console.log('[requestfailed]', r.url().slice(0, 100), r.failure()?.errorText));
@@ -47,8 +54,14 @@ while (Date.now() - t0 < 90_000) {
 console.log('print:', JSON.stringify(res), `${Math.round((Date.now() - t0) / 1000)}s`);
 if (shot && res) {
   const f = page.frames().find((x) => x !== page.mainFrame());
-  const png = await f.evaluate(() => document.querySelectorAll('.pg').length);
-  console.log('pages in frame', png);
+  const info = await f.evaluate(() => ({
+    pages: document.querySelectorAll('.pg').length,
+    mindMapBranches: document.querySelectorAll('.mm-br').length,
+    // ما في شي طالع برا صفحته (مقصوص)
+    overflow: [...document.querySelectorAll('.pg-body')].filter((b) => [...b.children].some((c) => c.getBoundingClientRect().bottom > b.getBoundingClientRect().bottom + 1)).length,
+  }));
+  console.log('pages in frame', JSON.stringify(info));
+  if (info.overflow) { console.log('✘ محتوى طالع برا الصفحة'); process.exitCode = 1; }
 }
 await browser.close();
 await fetch(`${BASE}/api/admin/codes/${created[0]}`, { method: 'DELETE', headers: { ...J, cookie: adm } });
