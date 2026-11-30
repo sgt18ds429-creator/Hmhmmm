@@ -61,7 +61,8 @@ function summary(doc) {
     title: doc.meta.title || '', subject: doc.meta.subject || '', lecturer: doc.meta.lecturer || '',
     duration: doc.duration || 0, words: doc.stats?.words || 0,
     figures: doc.blocks.filter((b) => b.t === 'fig').length, terms: doc.terms?.length || 0,
-    mode: ['highyield', 'notes', 'integrated'].includes(doc.meta.mode) ? doc.meta.mode : 'transcript',
+    mode: ['highyield', 'notes', 'integrated', 'pdfar', 'pdfbi'].includes(doc.meta.mode) ? doc.meta.mode : 'transcript',
+    pages: doc.stats?.pages || 0,
   };
 }
 

@@ -2378,3 +2378,6 @@ async function mcqBlocks(engine, meta, blocks, lang) {
   ];
 }
 
+
+// للترجمة من ملف PDF (pdfdoc.js): نفس أدوات التوازي والأخطاء القاطعة
+export { mapLimit, isFatal };

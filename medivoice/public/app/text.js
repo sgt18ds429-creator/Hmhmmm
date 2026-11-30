@@ -283,7 +283,9 @@ export function collapseMarkup(markup) {
 // أنواع الملزمة المشروحة (ما عدا 'transcript': نص مفرّغ فقط)
 export const NOTE_MODES = ['highyield', 'notes', 'integrated'];
 export const isNotes = (mode) => NOTE_MODES.includes(mode);
-export const MODE_LABEL = { highyield: 'High-Yield', notes: 'Comprehensive', integrated: 'Integrated', transcript: 'نص مفرّغ' };
+export const MODE_LABEL = { highyield: 'High-Yield', notes: 'Comprehensive', integrated: 'Integrated', transcript: 'نص مفرّغ', pdfar: 'PDF · عربي', pdfbi: 'PDF · عربي + English' };
+/** ترجمة ملف PDF محاضرة (pdfdoc.js): عربي، أو فقرة عربي وفقرة إنجليزي */
+export const isPdfMode = (mode) => mode === 'pdfar' || mode === 'pdfbi';
 
 const FIG_KINDS = ['radiograph', 'diagram', 'photo', 'micrograph'];
 const MCQ_LETTERS = 'abcd';

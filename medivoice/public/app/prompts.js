@@ -788,3 +788,34 @@ For each question return {"n": number, "ok": true} when it passes. When it fails
 Output: {"checks":[{"n":1,"ok":true}]}`;
   return { system, user };
 }
+
+/**
+ * ملف PDF المحاضرة ← ترميز الملزمة بنفس لغته، كاملاً بلا أي اختصار (إعادة تنسيق فقط).
+ * @param pages [{ page, text, image:boolean }] نص كل صفحة (أو صورتها إذا كانت مصوّرة بلا نص)
+ * @param figures [{ page, what }] الأشكال المكتشفة في هذه الصفحات
+ */
+export function pdfStructurePrompt(pages, figures = [], { strict = false } = {}) {
+  const system = `You convert the text extracted from a medical lecture PDF (slides or a handout) into clean study-notes markup.
+This is REFORMATTING ONLY, never summarizing: keep every sentence, fact, number, value, example, list item and table cell, in the original order and in the original language (do not translate). Add nothing that is not in the pages.
+
+Fix only the damage of PDF extraction:
+- Join lines that were broken in the middle of a sentence; rejoin words split by a hyphen at a line end.
+- Drop page numbers, the university/college name, and headers or footers repeated on every page.
+- Text read from a page image (marked IMAGE): transcribe all of its readable text the same way.
+
+Markup (strict):
+- "## Title" for each slide title or main topic, "### Title" for sub-topics.
+- "- item" for bullets (keep every bullet, nested bullets become separate bullets), "1. item" for numbered steps.
+- Tables as rows "| a | b |" with the same columns and every row.
+- Plain paragraphs as plain lines separated by a blank line.
+- "> text" only for a statement the slide itself highlights as important or a warning.
+- Put each medical or technical term and abbreviation inside [[ ]], e.g. [[pleural effusion]], [[CT]], [[T1-weighted]].
+- Figures: where a listed figure belongs (normally right after the text of its page), write a line "@slide N" with its page number N. Each listed figure exactly once. Never describe a figure in words that are not on the page.
+
+Output the markup only, with no preamble and no comments.`;
+  const figs = figures.length ? `\n\nFigures on these pages (place each with "@slide N"):\n${figures.map((f) => `- page ${f.page}: ${f.what || 'figure'}`).join('\n')}` : '';
+  const body = pages.map((p) => `=== Page ${p.page}${p.image ? ' (IMAGE: read the text from the attached page image)' : ''} ===\n${p.image ? '' : p.text}`).join('\n\n');
+  const warn = strict ? '\n\nThe previous attempt left out part of the text. This time every line of every page must appear in the output.' : '';
+  const user = `The pages:\n<<<\n${body}\n>>>${figs}${warn}`;
+  return { system, user };
+}

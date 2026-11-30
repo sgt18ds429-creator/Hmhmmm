@@ -1,7 +1,7 @@
 // doc.js — عرض الملزمة وتعديلها: نص، جداول، مصطلحات، صور، قاموس، النص المفرّغ الأصلي، وتصدير PDF.
 
 import { h, icon, clear, sheet, confirm, fmtSize, countOf } from './ui.js';
-import { splitInline, inlineRuns, blockText, stripMarkup, countWords, uid, isNotes, MODE_LABEL, qualityGate } from './text.js';
+import { splitInline, inlineRuns, blockText, stripMarkup, countWords, uid, isNotes, isPdfMode, MODE_LABEL, qualityGate } from './text.js';
 import { NOTE_TYPES, loadEngine } from './run.js';
 import { buildPdfHtml, buildPdfParts, pdfLangs, fmtDate, fmtDuration, dirOf } from './pdf.js';
 import { pagedRuntime } from './paged.js';
@@ -101,7 +101,7 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
   const metaLine = h('div', { class: 'doc-meta' });
   const paintMeta = () => {
     clear(metaLine);
-    for (const v of [doc.meta.lecturer, fmtDate(doc.meta.date), doc.duration ? fmtDuration(doc.duration) : '', `${(doc.stats.words || 0).toLocaleString('en-US')} كلمة`, doc.stats.sections ? countOf(doc.stats.sections, ['قسم واحد', 'قسمان', 'أقسام', 'قسماً']) : '', doc.terms?.length ? `${doc.terms.length} مصطلح` : '']) if (v) metaLine.append(h('span', null, v));
+    for (const v of [doc.meta.lecturer, fmtDate(doc.meta.date), doc.duration ? fmtDuration(doc.duration) : '', doc.stats.pages && isPdfMode(doc.meta.mode) ? `${doc.stats.pages} صفحة` : '', `${(doc.stats.words || 0).toLocaleString('en-US')} كلمة`, doc.stats.sections ? countOf(doc.stats.sections, ['قسم واحد', 'قسمان', 'أقسام', 'قسماً']) : '', doc.terms?.length ? `${doc.terms.length} مصطلح` : '']) if (v) metaLine.append(h('span', null, v));
   };
   paintMeta();
   if (doc.meta.subject) paper.append(h('div', { class: 'doc-kicker' }, doc.meta.subject));
@@ -138,8 +138,16 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
       paper.append(seg);
     }
   }
+  // ترجمة ملف PDF: نوعها وعدد صوره
+  const pdfMode = isPdfMode(doc.meta.mode);
+  if (pdfMode) {
+    const figs = doc.blocks.filter((b) => b.t === 'fig').length;
+    paper.append(h('div', { class: 'doc-badges' },
+      h('span', { class: 'badge mode' }, MODE_LABEL[doc.meta.mode]),
+      figs ? h('span', { class: 'badge' }, icon('book'), `${figs} صورة من المحاضرة`) : null));
+  }
   // أجزاء بقيت نصاً مفرّغاً (doc.stats.fallback) أو بلا Gemini: لا ملاحظة تشبه الخطأ للمستخدم (تبقى في التشخيص)
-  if (!notes && doc.blocks.length) {
+  if (!notes && !pdfMode && doc.blocks.length) {
     paper.append(h('div', { class: 'blk note convert' }, h('span', { class: 'tag' }, 'جديد'),
       'هذي الملزمة نص مفرّغ كما قيل. تكدر تحوّلها لشرح مفصّل ومرتب بعناوين ونقاط وجداول وصور مطابقة، بدون ما تعيد رفع التسجيل.',
       h('div', null, h('button', { class: 'mini', onclick: () => rewrite() }, icon('book'), 'حوّلها لشرح مفصّل'))));
@@ -230,6 +238,7 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
     else if (b.t === 'mcq') node = mcqEl(b, grip);
     else node = h('div', { class: 'blk' }); // نوع غير معروف: لا يُعرض
     node.dataset.id = b.id;
+    if (b.tw) node.classList.add('tw'); // ترجمة PDF ثنائية: الإنجليزية تحت فقرتها العربية
     return node;
   }
 
@@ -652,7 +661,7 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
       h('button', { onclick: () => { s.close(); printDoc(); } }, icon('print'), 'طباعة'),
       h('button', { onclick: async () => { s.close(); try { await navigator.clipboard.writeText(plainText()); ctx.toast('انتسخ النص.', 'ok'); } catch { ctx.toast('تعذّر النسخ.', 'err'); } } }, icon('copy'), 'نسخ النص'),
       doc.transcript?.length ? h('button', { onclick: () => { s.close(); openTranscript(); } }, icon('text'), 'النص المفرّغ من التسجيل') : null,
-      h('button', { onclick: () => { s.close(); rewrite(); } }, icon('book'), notes ? 'اكتبها من جديد بنوع آخر' : 'حوّلها لملزمة مشروحة'),
+      pdfMode ? null : h('button', { onclick: () => { s.close(); rewrite(); } }, icon('book'), notes ? 'اكتبها من جديد بنوع آخر' : 'حوّلها لملزمة مشروحة'),
       h('button', { class: 'red', onclick: async () => {
         s.close();
         if (!(await confirm({ title: 'حذف المحاضرة؟', message: 'تنحذف من هذا الجهاز نهائياً.', ok: 'حذف', danger: true }))) return;

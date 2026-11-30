@@ -9,7 +9,7 @@
 // Chrome يطبعها كطبقات بقناع شفافية (SMask)، وعارض PDF في iPhone يرسمها مربعات داكنة فوق النص.
 // اختبار test/pdf-safe.test.mjs يمنع رجوعها.
 
-import { inlineRuns, blockText, stripMarkup, isNotes, MODE_LABEL } from './text.js';
+import { inlineRuns, blockText, stripMarkup, isNotes, isPdfMode, MODE_LABEL } from './text.js';
 import { creditLine } from './images.js';
 import { pagedRuntime } from './paged.js';
 import { mindMapParts, MINDMAP_CSS, MM_HEAD, layoutMindMaps } from './mindmap.js';
@@ -141,6 +141,10 @@ h3 { font-family: 'El Messiri', 'IBM Plex Sans Arabic', sans-serif; font-size: 1
 h3::before { content: ''; flex: none; width: 3.2mm; height: 2.9mm; margin-top: 2.9mm; background: ${GRAD}; clip-path: polygon(0 0, 50% 55%, 100% 0, 100% 45%, 50% 100%, 0 45%); }
 h3 .hx { flex: 1; min-width: 0; }
 p { margin: 0 0 3.6mm; orphans: 2; widows: 2; }
+/* ترجمة PDF ثنائية: الفقرة الإنجليزية تحت فقرتها العربية */
+.tw { font-family: 'IBM Plex Sans', 'IBM Plex Sans Arabic', sans-serif; font-size: 9.8pt; line-height: 1.7; color: #3d3360; background: #f8f5ff; border-inline-start: .8mm solid #cdbcf6; padding: 2mm 3.6mm; margin-top: -1.6mm; margin-bottom: 4.6mm; }
+ul.tw, ol.tw { padding: 2mm 3.6mm .6mm; }
+table.tw { padding: 0; background: none; border-inline-start-width: .3mm; }
 ul, ol { margin: 0 0 3.6mm; padding: 0; list-style: none; }
 li { position: relative; padding-inline-start: 6.6mm; margin-bottom: 1.5mm; break-inside: avoid; }
 ul > li::before { content: ''; position: absolute; inset-inline-start: 1mm; top: 3.3mm; width: 2.7mm; height: 2.4mm; background: ${GRAD}; clip-path: polygon(0 0, 50% 55%, 100% 0, 100% 45%, 50% 100%, 0 45%); }
@@ -244,7 +248,9 @@ const LABELS = {
     foot: (notes) => (notes ? 'شرح مكتوب آلياً من تسجيل المحاضرة. راجعه مع المحاضرة الأصلية قبل الاعتماد عليه.' : 'نص مفرّغ آلياً من تسجيل صوتي. راجعه مع المحاضرة الأصلية قبل الاعتماد عليه.'),
     gloss: 'قاموس المصطلحات', gTerm: 'المصطلح', gAr: 'بالعربية', gDef: 'التعريف', sources: 'مصادر الصور',
     endnote: (notes) => `أُعدّت هذه الملزمة بواسطة ميدي فويز من تسجيل صوتي للمحاضرة. ${notes ? 'كتابة الشرح والترجمة' : 'التفريغ'} والقاموس واختيار الصور تمت آلياً وقد تحتوي أخطاء؛ المرجع النهائي هو المحاضر والمصادر المعتمدة.`,
-    date_: fmtDate, dur_: fmtDuration, tag: 'AR',
+    date_: fmtDate, dur_: fmtDuration, tag: 'AR', pages: 'صفحات الملف',
+    pdfFoot: 'ترجمة آلية لملف PDF المحاضرة، كاملة بلا اختصار. راجعها مع الملف الأصلي قبل الاعتماد عليها.',
+    pdfEnd: 'أُعدّت هذه الملزمة بواسطة ميدي فويز من ملف PDF المحاضرة: الترجمة والترتيب تمّا آلياً وقد يحتويان أخطاء، والصور من ملف المحاضرة نفسه؛ المرجع النهائي هو المحاضر والمصادر المعتمدة.',
   },
   en: {
     subject: 'Subject', lecturer: 'Lecturer', date: 'Date', duration: 'Recording', words: 'Words', terms: 'Terms',
@@ -252,7 +258,9 @@ const LABELS = {
     foot: (notes) => (notes ? 'Notes written automatically from the lecture recording. Review them against the original lecture before relying on them.' : 'Text transcribed automatically from an audio recording. Review it against the original lecture before relying on it.'),
     gloss: 'Glossary of terms', gTerm: 'Term', gAr: 'Arabic', gDef: 'Definition', sources: 'Image sources',
     endnote: (notes) => `This booklet was prepared by MediVoice from an audio recording of the lecture. ${notes ? 'The notes, translation' : 'The transcript'}, glossary and image selection were produced automatically and may contain errors; the lecturer and approved references remain the final authority.`,
-    date_: fmtDateEn, dur_: fmtDurationEn, tag: 'EN',
+    date_: fmtDateEn, dur_: fmtDurationEn, tag: 'EN', pages: 'PDF pages',
+    pdfFoot: 'Automatic translation of the lecture PDF, complete and unabridged. Review it against the original file before relying on it.',
+    pdfEnd: 'This booklet was prepared by MediVoice from the lecture PDF: the translation and layout were produced automatically and may contain errors, and the images come from the lecture file itself; the lecturer and approved references remain the final authority.',
   },
 };
 
@@ -276,6 +284,7 @@ export function buildPdfHtml(doc, opts = {}) {
 export function buildPdfParts(doc, opts = {}) {
   const meta = doc.meta || {};
   const notes = isNotes(meta.mode);
+  const pdfMode = isPdfMode(meta.mode);
   const mainLang = mainLangOf(doc);
   const alt = notes && doc.alt?.blocks?.length ? doc.alt : null;
   // ملف بلغة واحدة: الملزمة الأصلية وحدها، أو الترجمة وحدها
@@ -302,6 +311,8 @@ export function buildPdfParts(doc, opts = {}) {
     const parts = [];
     let figNo = 0, secNo = 0;
     for (const b of blocks) {
+      const tw = b.tw ? ' tw' : '';
+      const twc = b.tw ? ` class="tw${en ? ' en' : ''}"` : cls;
       if (b.t === 'h') {
         const d = dirOf(b.text);
         if (b.level === 3) parts.push(`<h3${cls} dir="${d}"><span class="hx">${inlineHtml(b.text)}</span></h3>`);
@@ -310,19 +321,19 @@ export function buildPdfParts(doc, opts = {}) {
           parts.push(`<h2 class="plain${en ? ' en' : ''}" dir="${d}"><span class="hx">${inlineHtml(b.text)}</span></h2>`);
         } else parts.push(`<h2${cls} dir="${d}"><span class="num">${++secNo}</span><span class="hx">${inlineHtml(b.text)}</span></h2>`);
       } else if (b.t === 'p') {
-        parts.push(`<p${cls} dir="${dirOf(b.text)}">${inlineHtml(b.text)}</p>`);
+        parts.push(`<p${twc} dir="${dirOf(b.text)}">${inlineHtml(b.text)}</p>`);
       } else if (b.t === 'ul' || b.t === 'ol') {
         const from = b.t === 'ol' && b.start > 1 ? ` style="counter-reset:n ${b.start - 1}"` : '';
-        parts.push(`<${b.t}${b.box ? ` class="box${en ? ' en' : ''}"` : cls}${from} dir="${dirOf(b.items.join(' '))}">${b.items.map((i) => `<li>${inlineHtml(i)}</li>`).join('')}</${b.t}>`);
+        parts.push(`<${b.t}${b.box ? ` class="box${en ? ' en' : ''}"` : twc}${from} dir="${dirOf(b.items.join(' '))}">${b.items.map((i) => `<li>${inlineHtml(i)}</li>`).join('')}</${b.t}>`);
       } else if (b.t === 'table' && b.rows?.length) {
         const cols = b.head.length;
         // خلية مصطلح فقط (مثل [[PA view]]) تتبع اتجاه لغتها، لا الاتجاه العربي الافتراضي
         const cellDir = (t) => (stripMarkup(String(t).replace(/\[\[[^\]]*\]\]/g, '')).trim() ? dirOf(t) : en ? 'ltr' : 'rtl');
         const row = (cells, tag) => `<tr>${Array.from({ length: cols }, (_, c) => `<${tag} dir="${cellDir(cells[c] || '')}">${inlineHtml(cells[c] || '')}</${tag}>`).join('')}</tr>`;
-        parts.push(`<table class="tbl${en ? ' en' : ''}" dir="${dirOf(blockText(b))}"><thead>${row(b.head, 'th')}</thead><tbody>${b.rows.map((r) => row(r, 'td')).join('')}</tbody></table>`);
+        parts.push(`<table class="tbl${en ? ' en' : ''}${tw}" dir="${dirOf(blockText(b))}"><thead>${row(b.head, 'th')}</thead><tbody>${b.rows.map((r) => row(r, 'td')).join('')}</tbody></table>`);
       } else if (b.t === 'note') {
         const d = dirOf(b.text);
-        parts.push(`<div class="note${en ? ' en' : ''}" dir="${d}"><b class="tag">${d === 'rtl' ? 'مهم' : 'Important'}</b>${inlineHtml(b.text)}</div>`);
+        parts.push(`<div class="note${en ? ' en' : ''}${tw}" dir="${d}"><b class="tag">${d === 'rtl' ? 'مهم' : 'Important'}</b>${inlineHtml(b.text)}</div>`);
       } else if (b.t === 'fig') {
         const src = b.ref ? figById.get(b.ref) : b;
         if (!src?.img?.dataUrl) continue;
@@ -397,7 +408,7 @@ ${mcqs.map((b, i) => { const t = tx(b); const ql = dirOf(t.q) === 'ltr' ? MQ.en.
 
   const metaItems = [
     [T.subject, meta.subject], [T.lecturer, meta.lecturer], [T.date, T.date_(meta.date)],
-    [T.duration, doc.duration ? T.dur_(doc.duration) : ''], [T.words, doc.stats?.words ? doc.stats.words.toLocaleString('en-US') : ''],
+    [T.duration, doc.duration ? T.dur_(doc.duration) : ''], [T.pages, pdfMode && doc.stats?.pages ? String(doc.stats.pages) : ''], [T.words, doc.stats?.words ? doc.stats.words.toLocaleString('en-US') : ''],
     [T.terms, terms.length ? String(terms.length) : ''],
   ].filter(([, v]) => v);
 
@@ -407,7 +418,7 @@ ${mcqs.map((b, i) => { const t = tx(b); const ql = dirOf(t.q) === 'ltr' ? MQ.en.
   const pageHead = `<header class="pg-head"><span class="pg-title" dir="${dirOf(title)}">${esc(plainTitle)}</span><span class="pg-brand" dir="rtl"><img src="${esc(headLogo)}" alt="">ميدي فويز</span></header><div class="pg-body"></div><footer class="pg-foot"><b class="pg-num"></b><i class="pg-total"></i></footer>`;
   const pagedCfg = { dir, firstPage: 2, fonts: PAGED_FONTS, pagedCss: PAGED_CSS, pageHtml: pageHead };
   const paged = opts.paged === true ? `<script>(${pagedRuntime.toString()})(${scriptJson(pagedCfg)}, null, ${layoutMindMaps.toString()});</script>` : '';
-  const kindLabel = notes ? `${MODE_LABEL[meta.mode] || 'Notes'} · ${both ? 'AR + EN' : T.tag}` : (fileLang === 'en' ? 'Lecture transcript' : 'ملزمة محاضرة');
+  const kindLabel = pdfMode ? `PDF · ${meta.mode === 'pdfbi' ? 'AR + EN' : 'AR'}` : notes ? `${MODE_LABEL[meta.mode] || 'Notes'} · ${both ? 'AR + EN' : T.tag}` : (fileLang === 'en' ? 'Lecture transcript' : 'ملزمة محاضرة');
   const audit = doc.stats?.audit || (doc.stats?.gate && !doc.stats.gate.onOpen);
   // العلامة على الغلاف بلا مربعها (صورة بشفافية، لا قناع CSS)، والعلامة الكبيرة الخافتة خلف البطاقات المعتمة
   const coverMark = brand.cover || logoUrl;
@@ -444,14 +455,14 @@ ${opts.screen ? '@media screen { body { background: #2a1a4d; } .cover, main { ma
   <div class="bars" aria-hidden="true">${soundBars()}</div>
   <div class="meta">${metaItems.map(([k, v]) => `<div><small>${esc(k)}</small><b dir="auto">${esc(v)}</b></div>`).join('')}</div>
   ${audit ? `<div class="audit"><i></i>${T.audit(!!doc.stats?.audit, !!(doc.stats?.gate && !doc.stats.gate.onOpen))}</div>` : ''}
-  <div class="foot">${T.foot(notes)}</div>
+  <div class="foot">${pdfMode ? T.pdfFoot : T.foot(notes)}</div>
 </section>
 <main id="flow">
 ${body.join('\n')}
 ${mcqHtml}
 ${gloss}
 ${src}
-<div class="endnote" dir="${dir}" data-dir="${dir}">${T.endnote(notes)}</div>
+<div class="endnote" dir="${dir}" data-dir="${dir}">${pdfMode ? T.pdfEnd : T.endnote(notes)}</div>
 </main>
 ${paged}
 </body>
