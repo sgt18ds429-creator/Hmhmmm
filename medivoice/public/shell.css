@@ -149,7 +149,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
 /* ───────── الشعار بلا خلفية ───────── */
 /* بألوانه الأصلية على الداكن والبنفسجي، وبتدرّج الهوية على الفاتح (الأبيض لا يظهر فوق خلفية فاتحة) */
-.logo-mark { position: relative; display: block; width: 100%; aspect-ratio: 960 / 828; user-select: none; -webkit-user-select: none; }
+.logo-mark { position: relative; display: block; width: 100%; aspect-ratio: 960 / 739; user-select: none; -webkit-user-select: none; }
 .logo-mark img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; pointer-events: none; transition: opacity 0.5s ease; }
 .logo-mark .lm-grad { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; background: var(--grad); transition: opacity 0.5s ease; }
 :root[data-theme='light'] .logo-mark:not(.on-brand) img { opacity: 0; }

@@ -2,29 +2,42 @@
 // الخادم لا يخزّن أي محتوى للمحاضرات.
 
 const NAME = 'medivoice';
-const VERSION = 1;
+// نسخة القاعدة: 2 (نسخة سابقة من الموقع رفعتها إلى 2). فتحها بنسخة أقل من الموجودة على الجهاز يفشل (VersionError)
+// فتختفي محاضرات الطالب من القائمة وهي محفوظة. لذلك: لا تُنقص أبداً، وإذا وجدنا نسخة أعلى نفتحها كما هي.
+const VERSION = 2;
 let dbp = null;
 
 function open() {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const req = indexedDB.open(NAME, VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains('lectures')) db.createObjectStore('lectures', { keyPath: 'id' });
-      if (!db.objectStoreNames.contains('index')) db.createObjectStore('index', { keyPath: 'id' });
-      if (!db.objectStoreNames.contains('parts')) db.createObjectStore('parts');
-      if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+    let req;
+    const start = (version) => {
+      req = version ? indexedDB.open(NAME, version) : indexedDB.open(NAME);
+      wire(version);
     };
-    req.onsuccess = () => {
-      const db = req.result;
-      // iPhone يغلق الاتصال أحياناً بعد الخلفية أو ضغط الذاكرة: نفتحه من جديد عند الطلب التالي
-      db.onclose = () => { if (dbp === mine) dbp = null; };
-      db.onversionchange = () => { db.close(); if (dbp === mine) dbp = null; };
-      resolve(db);
+    const wire = (version) => {
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('lectures')) db.createObjectStore('lectures', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('index')) db.createObjectStore('index', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('parts')) db.createObjectStore('parts');
+        if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        // iPhone يغلق الاتصال أحياناً بعد الخلفية أو ضغط الذاكرة: نفتحه من جديد عند الطلب التالي
+        db.onclose = () => { if (dbp === mine) dbp = null; };
+        db.onversionchange = () => { db.close(); if (dbp === mine) dbp = null; };
+        resolve(db);
+      };
+      req.onerror = (e) => {
+        // القاعدة على الجهاز أحدث من هذه النسخة: نفتحها بنسختها الحالية (مخازنها نفسها)، فلا يضيع شيء
+        if (version && req.error?.name === 'VersionError') { e.preventDefault?.(); start(0); return; }
+        if (dbp === mine) dbp = null; reject(req.error);
+      };
+      req.onblocked = () => { if (dbp === mine) dbp = null; reject(new Error('blocked')); };
     };
-    req.onerror = () => { if (dbp === mine) dbp = null; reject(req.error); };
-    req.onblocked = () => { if (dbp === mine) dbp = null; reject(new Error('blocked')); };
+    start(VERSION);
   });
   const mine = dbp;
   navigator.storage?.persist?.().catch(() => {});
