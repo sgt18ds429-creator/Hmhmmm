@@ -2,18 +2,18 @@
 // public/logo.png هو المربع نفسه (الزوايا شفافة)، و public/mark.png و mark-mic.png هما العلامة البيضاء
 // المستخرجة منه بقناع شفافية حتى تُلوَّن بـ CSS (mask-image) في العناوين والترويسات. تُولَّد بـ tools/logo.py.
 
-export const LOGO = '/logo.webp'; // المربع الكامل (أيقونات التطبيق فقط)، WebP بلا فقد
-export const LOGO_PNG = '/logo.png';
-export const LOGO_SMALL = '/logo-96.png';
-export const MARK = '/mark.png'; // العلامة البيضاء (قناع) — نسبة العرض إلى الارتفاع 512:396
-export const MARK_MIC = '/mark-mic.png'; // الدرع والقاعدة فقط — 320:449
+export const LOGO = '/logo.webp?v=2'; // المربع الكامل (أيقونات التطبيق فقط)، WebP بلا فقد
+export const LOGO_PNG = '/logo.png?v=2';
+export const LOGO_SMALL = '/logo-96.png?v=2';
+export const MARK = '/mark.png?v=2'; // العلامة البيضاء (قناع) — نسبة العرض إلى الارتفاع 512:396
+export const MARK_MIC = '/mark-mic.png?v=2'; // الدرع والقاعدة فقط — 320:449
 export const MARK_RATIO = 512 / 396;
 export const MIC_RATIO = 320 / 449;
 // العلامة مفرّغة من مربعها بألوانها الأصلية (tools/cutout.py): كاملة، والدرع وحده، والأعمدة وحدها بنفس المقاس
-export const MARK_COLOR = '/mark-color.webp';
-export const MARK_COLOR_MIC = '/mark-color-mic.webp';
-export const MARK_COLOR_BARS = '/mark-color-bars.webp';
-export const MARK_GRAD = '/mark-grad.png'; // بتدرّج الهوية للصفحات البيضاء (ترويسة الـ PDF)
+export const MARK_COLOR = '/mark-color.webp?v=2';
+export const MARK_COLOR_MIC = '/mark-color-mic.webp?v=2';
+export const MARK_COLOR_BARS = '/mark-color-bars.webp?v=2';
+export const MARK_GRAD = '/mark-grad.png?v=2'; // بتدرّج الهوية للصفحات البيضاء (ترويسة الـ PDF)
 export const CUT_RATIO = 960 / 739;
 
 /**

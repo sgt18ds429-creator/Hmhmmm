@@ -578,9 +578,9 @@ function previewTheme(t, { keepMode = false } = {}) {
 /** شاشة الافتتاحية كاملة فوق اللوحة، بنفس شكلها وحركتها في الموقع (للمعاينة) */
 function playSplash(ms) {
   document.getElementById('intro')?.remove();
-  const mark = h('span', { class: 'logo-mark on-brand intro-mark' }, h('img', { class: 'lm-mic', src: '/mark-color-mic.webp', alt: '' }), h('img', { class: 'lm-bars', src: '/mark-color-bars.webp', alt: '' }));
+  const mark = h('span', { class: 'logo-mark on-brand intro-mark' }, h('img', { class: 'lm-mic', src: '/mark-color-mic.webp?v=2', alt: '' }), h('img', { class: 'lm-bars', src: '/mark-color-bars.webp?v=2', alt: '' }));
   const intro = h('div', { id: 'intro', 'aria-hidden': 'true' },
-    h('div', { class: 'intro-bg' }, h('img', { class: 'intro-ghost a', src: '/mark.png', alt: '' }), h('img', { class: 'intro-ghost b', src: '/mark.png', alt: '' })),
+    h('div', { class: 'intro-bg' }, h('img', { class: 'intro-ghost a', src: '/mark.png?v=2', alt: '' }), h('img', { class: 'intro-ghost b', src: '/mark.png?v=2', alt: '' })),
     h('div', { class: 'intro-center' }, h('span', { class: 'intro-glow' }), mark, h('span', { class: 'intro-name' }, 'ميدي فويز')));
   let gone = false;
   const leave = async () => {
@@ -676,7 +676,7 @@ function tabDesign(view) {
 
   // ── الافتتاحية ──
   const splashTile = h('button', { type: 'button', class: 'splash-tile', 'aria-label': 'شغّل الافتتاحية', onclick: () => playSplash(SPLASH_MS[draft.splash]) },
-    h('span', { class: 'logo-mark on-brand' }, h('img', { src: '/mark-color.webp', alt: '' })),
+    h('span', { class: 'logo-mark on-brand' }, h('img', { src: '/mark-color.webp?v=2', alt: '' })),
     h('b', null, 'ميدي فويز'),
     h('span', { class: 'splash-play' }, icon('play')));
   const splashSeg = segOf('splash', [['short', 'قصيرة'], ['normal', 'عادية'], ['long', 'طويلة']]);

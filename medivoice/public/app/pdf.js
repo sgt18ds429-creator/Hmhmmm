@@ -294,7 +294,7 @@ export function buildPdfParts(doc, opts = {}) {
   const plainTitle = stripMarkup(title);
   const titleSize = plainTitle.length <= 28 ? 36 : plainTitle.length <= 56 ? 29 : plainTitle.length <= 90 ? 24 : 20;
   const brand = opts.brand || {};
-  const logoUrl = brand.logo || '/logo.png';
+  const logoUrl = brand.logo || '/logo.png?v=2';
   const figById = new Map(doc.blocks.filter((b) => b.t === 'fig').map((b) => [b.id, b]));
 
   const sources = [];
