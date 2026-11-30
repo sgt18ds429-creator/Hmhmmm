@@ -86,16 +86,21 @@ export async function placePdfFigures(blocks, figs, pages, io) {
     if (fb) out.push(fb);
   }
   const rest = [...left.values()].flat().sort((a, b) => a.page - b.page);
+  const plain = (b) => stripMarkup(b.text || (b.items || []).join(' ') || (b.rows ? [...b.head, ...b.rows.flat()].join(' ') : '')).toLowerCase();
   for (const f of rest) {
     const fb = await crop(f, f.what);
     if (!fb) continue;
-    let at = -1;
-    out.forEach((b, i) => { if (b.t === 'fig' && b.page <= f.page) at = i; });
-    if (at < 0) {
-      const words = stripMarkup(f.what || '').toLowerCase().match(/[a-z][a-z-]{3,}/g) || [];
-      at = words.length ? out.findIndex((b) => b.t !== 'fig' && words.some((w) => stripMarkup(b.text || (b.items || []).join(' ')).toLowerCase().includes(w))) : -1;
-    }
-    if (at < 0) at = Math.max(0, out.findIndex((b) => b.t === 'h'));
+    // بعد صورة من صفحة قبلها (ترتيب الملف)، ثم بعد أول فقرة بعدها تذكر مصطلح الصورة؛ وإلا بعد تلك الصورة نفسها
+    let after = -1;
+    out.forEach((b, i) => { if (b.t === 'fig' && b.page < f.page) after = i; });
+    const terms = (String(f.what || '').match(/\[\[([^\]]+)\]\]/g) || []).map((t) => t.slice(2, -2).toLowerCase());
+    const words = terms.length ? terms : stripMarkup(f.what || '').toLowerCase().match(/[a-z][a-z-]{3,}/g) || [];
+    const mentions = (b) => b.t !== 'fig' && b.t !== 'h' && words.some((w) => plain(b).includes(w));
+    let at = words.length ? out.findIndex((b, i) => i > after && mentions(b)) : -1;
+    if (at < 0 && words.length) at = out.findIndex(mentions);
+    if (at < 0) at = after >= 0 ? after : Math.max(0, out.findIndex((b) => b.t === 'h'));
+    // بعد الفقرة نفسها وما يكمّلها مباشرة من نقاط (لا تقطع قائمة)
+    while (out[at + 1] && (out[at + 1].t === 'ul' || out[at + 1].t === 'ol') && out[at].t !== 'ul' && out[at].t !== 'ol') at++;
     out.splice(at + 1, 0, fb);
   }
   return out.map((b) => { if (b.t !== 'fig') return b; const { page, ...fig } = b; return fig; });

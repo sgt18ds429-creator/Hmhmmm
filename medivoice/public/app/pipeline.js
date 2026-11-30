@@ -1538,7 +1538,7 @@ export async function enrich(doc, engine, { io, emit = () => {} }) {
           const b = doc.blocks[i];
           return { anchor: b.id, replace: true, query: b.query, alt: b.alt, kind: b.kind, show: b.show, caption: b.caption, ...contextBefore(doc.blocks, i) };
         });
-      } else {
+      } else if (maxFigures > 0 || !String(meta.title || '').trim()) { // بلا صور والعنوان موجود: لا طلب بلا فائدة
         // النص المفرّغ: مخطط يقترح العنوان ومواضع الصور
         const textBlocks = doc.blocks.map((b, i) => ({ b, i })).filter(({ b }) => b.t !== 'fig');
         const outline = textBlocks.map(({ b, i }) => {

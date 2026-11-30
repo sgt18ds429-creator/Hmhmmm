@@ -18,15 +18,17 @@ const code = (await (await fetch(`${BASE}/api/admin/codes`, { method: 'POST', he
 
 // ── نماذج وهمية ──
 const TERMS = ['PA view', 'AP view', 'lateral view', 'pleural effusion', 'costophrenic angle', 'meniscus sign', 'mediastinum', 'Ultrasound', 'Silhouette sign', 'Air bronchogram', 'Deep sulcus sign', 'pneumothorax', 'visceral pleural line', 'Tension pneumothorax', 'Atelectasis'];
-const AR = ['يوضح', 'المسقط', 'القلب', 'قريب', 'من', 'الكاشف', 'ويُستعمل', 'للمرضى', 'الذين', 'لا', 'يستطيعون', 'الوقوف', 'ظل', 'السائل', 'الرئة', 'الجهة', 'وهذا', 'مهم', 'لفهم', 'الصورة'];
-let wi = 0;
-const arabic = (n) => Array.from({ length: n }, () => AR[wi++ % AR.length]).join(' ');
+// كلمات متنوعة (نص حقيقي لا حلقة تكرار: الكاشف يرفض الشرح الذي يكرر نفس العبارات)
+const AR = 'يوضح المسقط القلب قريب الكاشف يستعمل للمرضى الذين يستطيعون الوقوف ظل السائل الرئة الجهة وهذا مهم لفهم الصورة الطبيب يلاحظ العلامة تظهر بوضوح عند الفحص الأول بسبب تجمع الهواء داخل التجويف الصدري ويؤدي إلى انزياح المنصف نحو الجانب المقابل لذلك يجب تقييم الحالة بسرعة ويعتمد التشخيص على الصورة الواقفة والجانبية مع مقارنة الصور السابقة دائماً'.split(' ');
+let seed = 7;
+const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+const arabic = (n) => Array.from({ length: n }, () => AR[Math.floor(rnd() * AR.length)]).join(' ');
 const explain = (line) => {
   const terms = TERMS.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(line));
   const n = line.split(/\s+/).length;
   return `${arabic(Math.ceil(n * 0.9))} ${terms.map((t) => `[[${t}]]`).join(' و')} ${arabic(Math.ceil(n * 0.6))}.`.replace(/\s+\./, '.');
 };
-const calls = { figures: 0, ocr: 0, plan: 0, section: 0, retry: 0, other: 0 };
+const calls = { figures: 0, ocr: 0, plan: 0, section: 0, retry: 0, review: 0, points: 0, glossary: 0, map: 0, other: 0 };
 let shortened = false;
 const between = (s, a) => { const i = s.indexOf('<<<', s.indexOf(a)); return s.slice(i + 4, s.indexOf('>>>', i)); };
 
@@ -93,7 +95,24 @@ await page.route(/\/api\/gemini/, async (route) => {
   } else if (/يصلك نص جزء من ملف محاضرة/.test(system)) {
     calls.section++;
     try { text = section(user); } catch (e) { console.log('fake section failed:', e.message, user.slice(-1500)); throw e; }
-  } else { calls.other++; return route.fulfill({ status: 400, json: { error: { message: 'unexpected' } } }); }
+  } else if (/تراجع ملزمة مكتوبة/.test(system)) {
+    calls.review++;
+    assert.match(user, /نص ملف المحاضرة/, 'المراجعة مقابل نص الملف');
+    text = JSON.stringify({ fixes: [], missing: [], verdict: 'الملزمة مطابقة للملف' });
+  } else if (/قائمة مراجعة سريعة/.test(system)) {
+    calls.points++;
+    text = ['المسقط [[PA view]] هو المعيار لأن القلب قريب من الكاشف.', 'أول علامة على [[pleural effusion]] هي طمس [[costophrenic angle]].', 'علامة [[meniscus sign]] تظهر عند تجمع 200 إلى 300 مل.', '[[Ultrasound]] يكشف 5 مل من السائل ويوجّه البزل.', '[[Tension pneumothorax]] حالة طارئة تُعالج قبل التصوير.'].map((x) => `- ${x}`).join('\n');
+  } else if (/قاموس مصطلحات/.test(system)) {
+    calls.glossary++;
+    text = JSON.stringify({ terms: [{ en: 'pleural effusion', ar: 'انصباب جنبي', def: 'تجمع سائل في الجنب' }, { en: 'PA view', ar: 'المسقط الخلفي الأمامي', def: 'المسقط المعياري' }] });
+  } else if (/revision mind maps/.test(system)) {
+    calls.map++;
+    text = JSON.stringify({ root: { en: 'Chest X-ray', ar: 'أشعة الصدر' }, branches: [
+      { en: 'Projections', ar: 'المساقط', items: [{ en: '[[PA view]] standard', ar: '[[PA view]] المعيار' }] },
+      { en: 'Effusion', ar: 'الانصباب', items: [{ en: '[[meniscus sign]]', ar: 'علامة [[meniscus sign]]' }] },
+      { en: 'Pneumothorax', ar: 'الاسترواح', items: [{ en: '[[visceral pleural line]]', ar: 'خط [[visceral pleural line]]' }] },
+    ] });
+  } else { calls.other++; if (process.env.DEBUG) console.log('other:', system.slice(0, 90)); return route.fulfill({ status: 400, json: { error: { message: 'unexpected' } } }); }
   await route.fulfill({ json: { candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }], usageMetadata: {} } });
 });
 
@@ -139,13 +158,18 @@ try {
   assert.ok(arabicRatio(all) > 0.9, `الشرح عربي (${arabicRatio(all).toFixed(2)})`);
   for (const t of ['PA view', 'costophrenic angle', 'meniscus sign', 'Ultrasound', 'Air bronchogram', 'Tension pneumothorax', 'Atelectasis']) assert.ok(all.includes(`[[${t}]]`), `المصطلح ${t} بالإنجليزي`);
   assert.equal(calls.retry, 1, 'القسم المختصر انعاد');
-  assert.ok(doc.blocks.filter((b) => b.t === 'h' && b.level === 2).length >= 3, 'أقسام بعناوين');
+  assert.ok(doc.blocks.filter((b) => b.t === 'h' && b.level === 3).length >= 4, 'مرتب بعناوين');
+  assert.ok(doc.blocks.some((b) => b.box && b.items?.length === 5), 'أهم النقاط بآخره');
+  assert.equal(doc.terms?.length, 2, 'قاموس المصطلحات');
+  assert.equal(doc.mindmap?.branches?.length, 3, 'الخريطة الذهنية');
+  assert.equal(calls.review, 1, 'المراجعة مقابل الملف');
   const figs = doc.blocks.filter((b) => b.t === 'fig');
   assert.equal(figs.length, 2, 'كل صور المحاضرة');
   assert.ok(figs.every((f) => /^data:image\/jpeg;base64,/.test(f.img?.dataUrl) && f.img.w > 200 && f.pick.source === 'slides'), 'مقصوصة من الصفحات');
   const fi = doc.blocks.indexOf(doc.blocks.find((b) => b.t === 'fig'));
-  assert.ok(fi > 0 && /PA view/.test(text(doc.blocks[fi - 1])), 'صورة المسقط جنب فقرتها');
-  assert.ok(figs.some((f) => /pneumothorax/.test(f.caption)), 'الصورة اللي ما طلبها الكاتب انحطت');
+  assert.ok(fi > 0 && doc.blocks.slice(Math.max(0, fi - 4), fi).some((b) => /PA view/.test(text(b))), 'صورة المسقط بنهاية شرح صفحتها');
+  const px = doc.blocks.findIndex((b) => b.t === 'fig' && /pneumothorax/.test(b.caption));
+  assert.ok(px > 0 && /pneumothorax/.test(text(doc.blocks[px - 1])), 'الصورة اللي ما طلبها الكاتب انحطت جنب فقرتها');
   assert.equal(calls.ocr, 1, 'الصفحات المصوّرة انقرت بطلب واحد');
   assert.ok(doc.transcript?.some((b) => /\[ص5\] Lung Collapse/.test(b.text)), 'نص الصفحة المصوّرة');
   assert.equal(doc.stats.pages, 6);

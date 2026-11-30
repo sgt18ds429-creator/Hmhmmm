@@ -34,7 +34,7 @@ test('نص الملف: فقرة لكل صفحة برقمها، والصفحات 
   assert.deepEqual(pdfPagesOf(texts, 4, 5), [3]);
 });
 
-test('كل صور المحاضرة توضع: المطلوبة بمكانها، وصورتان بنفس الصفحة، وغير المطلوبة بعد صورة صفحة قبلها', async () => {
+test('كل صور المحاضرة توضع: المطلوبة بمكانها، وصورتان بنفس الصفحة، وغير المطلوبة جنب فقرتها', async () => {
   const pages = cleanPages([page(2, 'x'), page(3, 'y'), page(6, 'z')]);
   const figs = [
     { page: 2, box: [0, 0, 500, 500], what: 'صورة [[PA view]]', kind: 'radiograph' },
@@ -63,9 +63,12 @@ test('كل صور المحاضرة توضع: المطلوبة بمكانها، �
   assert.ok(!out.some((b) => b.t === 'slidereq'));
   assert.equal(figsOut[0].caption, 'تعليق الكاتب');
   assert.equal(figsOut[1].caption, 'صورة [[AP view]]', 'بلا تعليق: تعليق الفحص');
-  // صورة ص3 ما طلبها الكاتب: بعد آخر صورة من صفحة قبلها (ص2)
+  // صورة ص3 ما طلبها الكاتب: جنب الفقرة اللي تذكر مصطلحها، بعد صور الصفحة قبلها
   const i3 = out.findIndex((b) => b.t === 'fig' && b.caption.includes('pleural'));
-  assert.equal(out[i3 - 1].t, 'fig');
+  assert.equal(out[i3 - 1].text, 'شرح [[pleural effusion]]');
+  // بلا مصطلح يطابق فقرة: بعد آخر صورة من صفحة قبلها
+  const out2 = await placePdfFigures([{ t: 'h', level: 2, text: 'أ' }, { t: 'slidereq', page: 2 }, { t: 'p', text: 'نص' }], [figs[0], { page: 3, box: [1, 1, 9, 9], what: 'رسم', kind: 'diagram' }], pages, io);
+  assert.deepEqual(out2.map((b) => b.t), ['h', 'fig', 'fig', 'p']);
   assert.ok(figsOut.every((f) => f.pick.source === 'slides' && !('page' in f)));
 });
 
