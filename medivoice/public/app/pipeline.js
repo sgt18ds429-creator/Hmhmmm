@@ -14,6 +14,7 @@ import {
   whisperPrompt, audioPrompt, cleanupPrompt, mergeTranscriptsPrompt, glossaryPrompt, figuresPrompt, translatePrompt, translateExtrasPrompt,
   notesPlanPrompt, notesSectionPrompt, reviewPrompt, proofreadPrompt, figureTextPickPrompt, formalizePrompt,
   reviewNotesPrompt, mcqPrompt, mcqTranslatePrompt, mcqArabicPrompt, mcqCheckPrompt, mindMapPrompt, figuresBatchPrompt, slideFiguresPrompt,
+  pdfPagesOf,
 } from './prompts.js';
 import { findCandidates } from './images.js';
 
@@ -1070,7 +1071,7 @@ export function fallbackMarkup(s, source) {
 }
 
 async function writeSection(engine, meta, plan, s, paras, opts, depth = 0) {
-  const { lang, known, images, mode = 'notes', slides = null, groqOnly = false } = opts;
+  const { lang, known, images, mode = 'notes', slides = null, groqOnly = false, pdfFigs = null } = opts;
   const words = sumWords(paras, s.from, s.to);
   const splittable = s.to - s.from > 1 && depth < 3;
   const lim = () => (groqOnly ? LIMIT.groq : limitFor(engine, mode));
@@ -1081,6 +1082,11 @@ async function writeSection(engine, meta, plan, s, paras, opts, depth = 0) {
     const inRange = (p) => p.page >= s.pages[0] && p.page <= s.pages[1];
     slideText = slides.pages.filter(inRange).map((p) => `[ص${p.page}] ${String(p.text || '').trim() || '(بلا نص)'}`).join('\n\n').slice(0, 40_000);
     slideFigs = (slides.figs || []).filter(inRange).map((f) => ({ page: f.page, what: f.what }));
+  }
+  // شرح ملف PDF: صور صفحات هذا الجزء (من علامات [صN] بالنص)
+  if (pdfFigs) {
+    const pages = new Set(pdfPagesOf(paras.map((p) => p.text), s.from, s.to));
+    slideFigs = pdfFigs.filter((f) => pages.has(f.page)).map((f) => ({ page: f.page, what: f.what }));
   }
   // يكتب القسم على أجزاء متتالية (المحرك المتاح أضيق من القسم، أو انقطع الناتج لطوله)
   const inPieces = async (pieces) => {
@@ -1137,8 +1143,9 @@ async function writeSection(engine, meta, plan, s, paras, opts, depth = 0) {
     }
     // الشرح بالفصحى يحذف الحشو والتكرار والكلام الإداري، فيخرج طبيعياً بنصف كلام المحاضر أو أقل،
     // والنقاط الامتحانية أقصر بكثير عمداً. نعيد الكتابة (طلب طويل ثانٍ) فقط إذا خرج أقصر بكثير من المتوقع أو أسقط أغلب المصطلحات
-    const minRatio = high ? 0.1 : 0.3;
-    const short = words >= 200 && outWords < words * minRatio;
+    // شرح ملف PDF: الشرح يوسّع السلايدات المختصرة، فلا يخرج أقصر بكثير من نصها
+    const minRatio = high ? 0.1 : pdfFigs ? 0.75 : 0.3;
+    const short = words >= (pdfFigs ? 40 : 200) && outWords < words * minRatio; // ملف PDF: حتى الأقسام الصغيرة لا تُقبل مختصرة
     const long = high && words >= 150 && outWords > words * 1.1; // نقاط امتحانية أطول من الكلام نفسه: توسّع واختراع
     const lost = srcTerms.size >= 8 && missing.length > srcTerms.size * (high ? 0.6 : 0.4);
     const repeated = loop > 0.3; // انزلق الكاتب إلى تكرار الجمل: نعيد الكتابة مرة مع تنبيه
@@ -1255,7 +1262,10 @@ export async function writeNotes(doc, engine, { emit = () => {}, checkpoint = nu
   const transcript = cleanBlockList((doc.transcript || doc.blocks).map((b) => ({ ...b })));
   const paras = transcriptParas(transcript);
   if (!paras.length) return false;
-  const lang = langOf(paras.map((p) => p.text).join(' '));
+  // شرح ملف PDF: يُكتب بالعربية دائماً (الملف غالباً بالإنجليزية)، وصوره من doc.pdfFigs
+  const pdf = meta.source === 'pdf';
+  const lang = pdf ? 'ar' : langOf(paras.map((p) => p.text).join(' '));
+  const pdfFigs = pdf ? doc.pdfFigs || [] : null;
   const slides = mode === 'integrated' && doc.slides?.pages?.length ? doc.slides : null;
   const sig = textHash(paras.map((p) => p.text).join('\n') + `|${mode}|${slides ? slides.pages.length : 0}`);
 
@@ -1315,7 +1325,7 @@ export async function writeNotes(doc, engine, { emit = () => {}, checkpoint = nu
         const fresh = !r || r.sig !== sig;
         if (fresh) {
           emit({ type: 'section', index: i, total, stage: 'write', title: s.title, part: s.part, parts: s.parts });
-          r = { ...(await writeSection(engine, meta, plan, s, paras, { lang, known: [...seen.values()].slice(-60), images: meta.images !== false, mode, slides })), sig };
+          r = { ...(await writeSection(engine, meta, plan, s, paras, { lang, known: [...seen.values()].slice(-60), images: meta.images !== false, mode, slides, pdfFigs })), sig };
         }
         finishing.push(finish(i, s, r, fresh));
       } catch (e) {

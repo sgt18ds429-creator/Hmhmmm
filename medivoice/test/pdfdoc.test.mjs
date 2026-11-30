@@ -1,10 +1,11 @@
-// ترجمة ملف PDF (pdfdoc.js): تنظيف نص الصفحات، تقسيمها، الاحتياط الحرفي، ومطابقة الترجمة كتلة مقابل كتلة.
+// شرح ملف PDF (pdfdoc.js): تنظيف نص الصفحات، نصها بعلامات [صN]، صفحات كل قسم، ووضع كل صور المحاضرة.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanPages, chunkPages, rawBlocks, aligned } from '../public/app/pdfdoc.js';
-import { countWords, blockText } from '../public/app/text.js';
+import { cleanPages, pagesToSource, placePdfFigures } from '../public/app/pdfdoc.js';
+import { pdfPagesOf, notesSectionPrompt, notesPlanPrompt, reviewNotesPrompt } from '../public/app/prompts.js';
+import { countWords } from '../public/app/text.js';
 
-const page = (n, text, extra = {}) => ({ page: n, text, big: 'data:image/jpeg;base64,AAAA', small: { mime: 'image/jpeg', base64: 'AAAA' }, ...extra });
+const page = (n, text) => ({ page: n, text, big: `data:image/jpeg;base64,P${n}`, small: { mime: 'image/jpeg', base64: 'AAAA' } });
 const FOOT = 'Al-Nukhba University · Radiology Department';
 
 test('رقم الصفحة والتذييل المكرر بأغلب الصفحات ينشالون، والنص يبقى كامل', () => {
@@ -24,40 +25,62 @@ test('ملف قصير (صفحتين): لا يُحذف سطر مكرر (ممكن 
   assert.equal(pages[0].text, 'Normal anatomy\nheart');
 });
 
-test('الصفحات المصوّرة بمجموعات وحدها، ومجموعات النص لا تتجاوز حدها', () => {
-  const long = Array.from({ length: 300 }, (_, i) => `w${i}`).join(' ');
-  const pages = cleanPages([page(1, long), page(2, long), page(3, ''), page(4, ''), page(5, long), page(6, 'x'), page(7, long)]);
-  const chunks = chunkPages(pages);
-  assert.deepEqual(chunks.map((c) => c.map((p) => p.page)), [[1, 2], [3, 4], [5], [6], [7]]);
-  assert.ok(chunks[1].every((p) => p.image) && chunks[0].every((p) => !p.image));
-  // بلا Gemini: لا قراءة صور، كل الصفحات نص
-  assert.ok(chunkPages(pages, { images: false }).flat().every((p) => !p.image));
+test('نص الملف: فقرة لكل صفحة برقمها، والصفحات الفارغة تنترك، وصفحات كل قسم تنعرف من العلامات', () => {
+  const src = pagesToSource(cleanPages([page(1, 'Title\nSub'), page(2, ''), page(3, 'Effusion\nmeniscus sign')]));
+  assert.deepEqual(src.map((b) => b.text), ['[ص1] Title ⁄ Sub', '[ص3] Effusion ⁄ meniscus sign']);
+  const texts = ['[ص1] a', 'continued text', '[ص2] b', '[ص3] c', 'more'];
+  assert.deepEqual(pdfPagesOf(texts, 1, 2), [1], 'فقرة بلا علامة تتبع صفحة ما قبلها');
+  assert.deepEqual(pdfPagesOf(texts, 1, 4), [1, 2, 3]);
+  assert.deepEqual(pdfPagesOf(texts, 4, 5), [3]);
 });
 
-test('الاحتياط الحرفي: كل كلمات الصفحات موجودة، بعنوان ونقاط وفقرات', () => {
-  const pages = cleanPages([page(1, 'Projections\n• The PA view is the standard\nprojection for most patients\n• The AP view magnifies the heart.\nA lateral view localizes lesions.\nIt is taken at 2 m.')]);
-  const blocks = rawBlocks(pages);
-  assert.equal(blocks[0].t, 'h');
-  assert.deepEqual(blocks[1], { ...blocks[1], t: 'ul', items: ['The PA view is the standard projection for most patients', 'The AP view magnifies the heart.'] });
-  assert.equal(blocks[2].t, 'p');
-  const out = blocks.reduce((n, b) => n + countWords(blockText(b)), 0);
-  assert.equal(out, pages[0].words); // ولا كلمة ناقصة
+test('كل صور المحاضرة توضع: المطلوبة بمكانها، وصورتان بنفس الصفحة، وغير المطلوبة بعد صورة صفحة قبلها', async () => {
+  const pages = cleanPages([page(2, 'x'), page(3, 'y'), page(6, 'z')]);
+  const figs = [
+    { page: 2, box: [0, 0, 500, 500], what: 'صورة [[PA view]]', kind: 'radiograph' },
+    { page: 2, box: [500, 0, 1000, 500], what: 'صورة [[AP view]]', kind: 'radiograph' },
+    { page: 3, box: [0, 0, 1000, 1000], what: 'رسم [[pleural effusion]]', kind: 'diagram' },
+    { page: 6, box: [0, 0, 1000, 1000], what: 'صورة [[pneumothorax]]', kind: 'radiograph' },
+  ];
+  const crops = [];
+  const io = { cropImage: async (big, box) => { crops.push([big, box]); return { dataUrl: `data:image/jpeg;base64,${big.slice(-2)}${box[0]}`, w: 400, h: 300 }; } };
+  const blocks = [
+    { t: 'h', level: 2, text: 'المساقط' },
+    { t: 'p', text: 'شرح المسقطين' },
+    { t: 'slidereq', page: 2, caption: 'تعليق الكاتب' },
+    { t: 'slidereq', page: 2, caption: '' },
+    { t: 'slidereq', page: 2, caption: 'طلب ثالث لصفحة فيها صورتان' },
+    { t: 'h', level: 2, text: 'الانصباب' },
+    { t: 'p', text: 'شرح [[pleural effusion]]' },
+    { t: 'h', level: 2, text: 'الاسترواح' },
+    { t: 'p', text: 'شرح [[pneumothorax]]' },
+    { t: 'slidereq', page: 6, caption: '' },
+  ];
+  const out = await placePdfFigures(blocks, figs, pages, io);
+  const figsOut = out.filter((b) => b.t === 'fig');
+  assert.equal(figsOut.length, 4, 'كل الصور، ولا صورة مكررة');
+  assert.equal(new Set(crops.map((c) => c[0] + c[1].join())).size, 4, 'كل صورة انقصت مرة');
+  assert.ok(!out.some((b) => b.t === 'slidereq'));
+  assert.equal(figsOut[0].caption, 'تعليق الكاتب');
+  assert.equal(figsOut[1].caption, 'صورة [[AP view]]', 'بلا تعليق: تعليق الفحص');
+  // صورة ص3 ما طلبها الكاتب: بعد آخر صورة من صفحة قبلها (ص2)
+  const i3 = out.findIndex((b) => b.t === 'fig' && b.caption.includes('pleural'));
+  assert.equal(out[i3 - 1].t, 'fig');
+  assert.ok(figsOut.every((f) => f.pick.source === 'slides' && !('page' in f)));
 });
 
-test('الترجمة لازم تطابق الكتل: نفس النوع والنقاط والصفوف، وبلا اختصار', () => {
-  const src = [
-    { t: 'h', level: 2, text: 'Pleural Effusion' },
-    { t: 'p', text: 'The first sign of a [[pleural effusion]] on an erect film is blunting of the [[costophrenic angle]] and it appears early.' },
-    { t: 'ul', items: ['The [[PA view]] is the standard projection.', 'The [[AP view]] magnifies the heart.'] },
-  ];
-  const ok = [
-    { t: 'h', level: 2, text: 'الانصباب الجنبي (Pleural Effusion)' },
-    { t: 'p', text: 'أول علامة على [[pleural effusion]] في الصورة الواقفة هي طمس [[costophrenic angle]] وتظهر مبكراً.' },
-    { t: 'ul', items: ['المسقط [[PA view]] هو المسقط المعياري.', 'المسقط [[AP view]] يكبّر ظل القلب.'] },
-  ];
-  assert.ok(aligned(src, ok, 'ar'));
-  assert.equal(aligned(src, ok.slice(0, 2), 'ar'), false, 'كتلة ناقصة');
-  assert.equal(aligned(src, [ok[0], ok[1], { t: 'ul', items: ['المسقطان [[PA view]] و[[AP view]].'] }], 'ar'), false, 'نقطتان صارت وحدة');
-  assert.equal(aligned(src, [ok[0], { t: 'p', text: 'علامة [[pleural effusion]].' }, ok[2]], 'ar'), false, 'فقرة مختصرة');
-  assert.equal(aligned(src, [ok[0], ok[2], ok[1]], 'ar'), false, 'ترتيب مختلف');
+test('عبارات الطلبات: شرح بالعربي من نص الملف (لا تسجيل)، وصور الجزء بقائمتها', () => {
+  const meta = { source: 'pdf', mode: 'notes', subject: 'Radiology' };
+  const s = notesSectionPrompt(meta, { index: 0, title: 'المساقط', part: 1, parts: 1 }, { lang: 'ar', outline: ['المساقط'], source: '[ص2] Projections', words: 2, known: [], mode: 'notes', slideFigs: [{ page: 2, what: 'صورة' }] });
+  assert.match(s.system, /ملف محاضرة جامعية/);
+  assert.match(s.system, /@slide: رقم الصفحة/);
+  assert.match(s.user, /نص هذا الجزء من ملف المحاضرة \(2 كلمة\)/);
+  assert.match(s.user, /- ص2: صورة/);
+  assert.match(s.user, /بالعربية وفق القواعد/);
+  for (const r of [s, notesPlanPrompt(meta, '[0] x', { lang: 'ar' }), reviewNotesPrompt(meta, 'n', 's', { lang: 'ar' })]) {
+    assert.ok(!/تفريغ|التسجيل/.test(r.system + r.user), 'ولا كلمة عن التسجيل');
+  }
+  // ملزمة التسجيل نفسها ما تتغير
+  const audio = notesSectionPrompt({ mode: 'notes' }, { index: 0, title: 'x', part: 1, parts: 1 }, { lang: 'ar', source: 'y', words: 1, known: [], mode: 'notes' });
+  assert.match(audio.user, /تفريغ هذا الجزء/);
 });

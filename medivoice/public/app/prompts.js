@@ -195,7 +195,7 @@ const KIND_LABEL = {
 };
 
 /** خطة المحاضرة: نوع التسجيل، العنوان، والأقسام حسب المواضيع. يرجع JSON. */
-export function notesPlanPrompt(meta, numbered, { lang = 'ar', condensed = false, slides = null } = {}) {
+function notesPlanPromptBase(meta, numbered, { lang = 'ar', condensed = false, slides = null } = {}) {
   const system = `أنت أستاذ جامعي خبير ومحرر كتب جامعية طبية. يصلك تفريغ آلي لتسجيل محاضرة (فيه أخطاء سمع وتكرار)${slides ? ' ومعه نص سلايدات المحاضرة نفسها' : ''}. مهمتك أن تفهم المحاضرة كلها وتقسمها إلى أقسام حسب المواضيع التي شرحها المحاضر. أجب بصيغة JSON فقط.`;
   const slideList = slides ? `\n\nسلايدات المحاضرة (رقم الصفحة ثم بداية نصها):\n<<<\n${slides.map((p) => `[ص${p.page}] ${clip(String(p.text || '').replace(/\s+/g, ' '), 160)}`).join('\n')}\n>>>` : '';
   const user = `${metaLine(meta)}
@@ -373,7 +373,7 @@ Output only the notes text, with no introduction, conclusion or comment of your 
  * @param s { index, title, points, part, parts } القسم (part/parts عند تقسيم قسم طويل إلى أجزاء)
  * @param ctx { outline:[titles], source, words, known:[terms], images:boolean, retry:{ prevWords, missing } }
  */
-export function notesSectionPrompt(meta, s, { lang = 'ar', outline = [], source = '', words = 0, known = [], images = true, retry = null, mode = 'notes', slides = null, slideFigs = [] } = {}) {
+function notesSectionPromptBase(meta, s, { lang = 'ar', outline = [], source = '', words = 0, known = [], images = true, retry = null, mode = 'notes', slides = null, slideFigs = [] } = {}) {
   const en = lang === 'en';
   const L = en ? 'en' : 'ar';
   const rules = mode === 'highyield' ? HIGH_YIELD_RULES[L] : NOTES_RULES[L];
@@ -448,7 +448,7 @@ export function notesSectionPrompt(meta, s, { lang = 'ar', outline = [], source 
  * مراجعة نهائية للملزمة كاملة مقابل التفريغ. يرجع JSON بتصحيحات محددة (بحث/استبدال) وإضافات لما سقط،
  * لا إعادة كتابة، حتى تبقى المراجعة سريعة وآمنة.
  */
-export function reviewNotesPrompt(meta, notes, transcript, { lang = 'ar', mode = 'notes', condensed = false } = {}) {
+function reviewNotesPromptBase(meta, notes, transcript, { lang = 'ar', mode = 'notes', condensed = false } = {}) {
   const en = lang === 'en';
   const system = en
     ? `You are a strict senior medical professor reviewing a student's lecture notes against the lecture transcript before they are delivered. You find real mistakes and omissions and report precise corrections. Answer in JSON only.`
@@ -789,33 +789,84 @@ Output: {"checks":[{"n":1,"ok":true}]}`;
   return { system, user };
 }
 
-/**
- * ملف PDF المحاضرة ← ترميز الملزمة بنفس لغته، كاملاً بلا أي اختصار (إعادة تنسيق فقط).
- * @param pages [{ page, text, image:boolean }] نص كل صفحة (أو صورتها إذا كانت مصوّرة بلا نص)
- * @param figures [{ page, what }] الأشكال المكتشفة في هذه الصفحات
- */
-export function pdfStructurePrompt(pages, figures = [], { strict = false } = {}) {
-  const system = `You convert the text extracted from a medical lecture PDF (slides or a handout) into clean study-notes markup.
-This is REFORMATTING ONLY, never summarizing: keep every sentence, fact, number, value, example, list item and table cell, in the original order and in the original language (do not translate). Add nothing that is not in the pages.
+// ───────────── شرح ملف PDF المحاضرة (meta.source = 'pdf') ─────────────
+// نفس طريقة الشرح المفصل من التسجيل، لكن المصدر نص ملف المحاضرة (سلايدات أو ملزمة، غالباً بالإنجليزية)،
+// والشرح يُكتب بالعربية والمصطلحات بالإنجليزية، وصور المحاضرة نفسها توضع جنب فقراتها بـ @slide.
 
-Fix only the damage of PDF extraction:
-- Join lines that were broken in the middle of a sentence; rejoin words split by a hyphen at a line end.
-- Drop page numbers, the university/college name, and headers or footers repeated on every page.
-- Text read from a page image (marked IMAGE): transcribe all of its readable text the same way.
+const isPdf = (meta) => meta?.source === 'pdf';
 
-Markup (strict):
-- "## Title" for each slide title or main topic, "### Title" for sub-topics.
-- "- item" for bullets (keep every bullet, nested bullets become separate bullets), "1. item" for numbered steps.
-- Tables as rows "| a | b |" with the same columns and every row.
-- Plain paragraphs as plain lines separated by a blank line.
-- "> text" only for a statement the slide itself highlights as important or a warning.
-- Put each medical or technical term and abbreviation inside [[ ]], e.g. [[pleural effusion]], [[CT]], [[T1-weighted]].
-- Figures: where a listed figure belongs (normally right after the text of its page), write a line "@slide N" with its page number N. Each listed figure exactly once. Never describe a figure in words that are not on the page.
+/** عبارات «التسجيل/التفريغ/المحاضر» تصير عبارات ملف المحاضرة (للتخطيط والمراجعة وتنبيهات الإعادة). */
+function pdfWording(text) {
+  return String(text)
+    .replace(/تفريغ آلي لتسجيل محاضرة \(فيه أخطاء سمع وتكرار\)/g, 'نص ملف PDF لمحاضرة جامعية (سلايدات أو ملزمة، مستخرج آلياً وقد تتقطع أسطره)')
+    .replace(/إذا كان التسجيل محاضرة/g, 'إذا كان الملف محاضرة')
+    .replace(/تسجيل بلا محتوى تعليمي/g, 'ملف بلا محتوى تعليمي')
+    .replace(/الكلام الإداري في البداية \(التحية والحضور والإعلانات\)/g, 'صفحة العنوان والفهرس والمراجع')
+    .replace(/التي شرحها المحاضر/g, 'التي يتناولها الملف')
+    .replace(/تفريغ المحاضرة نفسها/g, 'نص ملف المحاضرة نفسه')
+    .replace(/تفريغ المحاضرة/g, 'نص ملف المحاضرة')
+    .replace(/(?:ال)?تفريغ(?:ها)?/g, 'نص الملف')
+    .replace(/ما قاله المحاضر/g, 'ما ورد في الملف')
+    .replace(/شرحها المحاضر بوضوح/g, 'وردت في الملف بوضوح')
+    .replace(/لما شدّد عليه المحاضر/g, 'لما أكّد عليه الملف')
+    .replace(/ولا تنسخ كلام المحاضر بلهجته العامية أو حشوه أبداً/g, 'ولا تترك جملاً إنجليزية كاملة')
+    .replace(/أو بلهجة المحاضر أو تخاطب الطلبة/g, 'أو جملة إنجليزية كاملة لم تُشرح بالعربية')
+    .replace(/التسجيل/g, 'الملف');
+}
 
-Output the markup only, with no preamble and no comments.`;
-  const figs = figures.length ? `\n\nFigures on these pages (place each with "@slide N"):\n${figures.map((f) => `- page ${f.page}: ${f.what || 'figure'}`).join('\n')}` : '';
-  const body = pages.map((p) => `=== Page ${p.page}${p.image ? ' (IMAGE: read the text from the attached page image)' : ''} ===\n${p.image ? '' : p.text}`).join('\n\n');
-  const warn = strict ? '\n\nThe previous attempt left out part of the text. This time every line of every page must appear in the output.' : '';
-  const user = `The pages:\n<<<\n${body}\n>>>${figs}${warn}`;
+const PDF_NOTES_RULES = `أنت أستاذ جامعي خبير في العلوم الطبية ومؤلف ملازم دراسية مشهود له بالوضوح. يصلك نص جزء من ملف محاضرة جامعية (سلايدات أو ملزمة PDF، غالباً بالإنجليزية، ونصه مستخرج آلياً فقد تتقطع أسطره، وقبل نص كل صفحة رقمها مثل [ص3])، وتكتب منه بالعربية شرحاً مفصلاً ومرتباً يذاكر منه الطالب فيفهم المحاضرة كاملة كأن أستاذاً يشرحها له.
+
+1) الشمول، وهو أهم قاعدة:
+- اشرح كل ما في هذه الصفحات: كل عنوان ونقطة وتعريف وسبب وآلية وعلامة وعرض وتصنيف ونوع وفرق ومثال وحالة ورقم ونسبة وقيمة وخطوة وعلاج وتنبيه، وكل صف في الجداول.
+- هذا شرح مفصل، لا ترجمة حرفية ولا ملخص: ممنوع إسقاط أي نقطة من الملف حتى الصغيرة منها، وممنوع دمج النقاط بطريقة تُضيع تفاصيلها.
+
+2) الشرح:
+- السلايدات مختصرة بطبيعتها، فاشرح كل نقطة شرحاً واضحاً كما يشرحها أستاذ في المحاضرة: معناها، وسببها أو آليتها، وأهميتها، وكيف ترتبط بما قبلها وما بعدها.
+- يجوز إضافة توضيح علمي قصير يحتاجه الطالب لفهم النقطة (تعريف مصطلح، آلية، سبب، مثال سريري قصير)، بشرط أن يكون صحيحاً علمياً ومتعلقاً مباشرة بما في الصفحة. لا تضف مواضيع جديدة لم يتناولها الملف، ولا تخترع أرقاماً.
+
+3) نص الملف:
+- تجاهل أرقام الصفحات والترويسات والتذييلات واسم الجامعة والقسم إن بقي منها شيء، واجمع الأسطر المتقطعة إلى جملها.
+- صفحة العنوان والفهرس والمراجع لا تُشرح، ويكفي منها ما يخص موضوع المحاضرة.
+
+`;
+
+const PDF_FIG_RULES = `5) صور المحاضرة:
+- مع النص تصلك قائمة الصور الموجودة في صفحات هذا الجزء. ضع كل صورة منها بعد الفقرة التي تشرح ما تُظهره مباشرة، بسطر مستقل بهذا الشكل:
+  @slide: رقم الصفحة | تعليق عربي قصير يصف ما تُظهره الصورة (المصطلحات بالإنجليزية بين [[ ]])
+- إذا كانت في الصفحة الواحدة عدة صور فاكتب سطراً لكل صورة منها.
+- استعمل كل صور القائمة، كل صورة مرة واحدة، ولا تطلب صفحة ليست في القائمة.`;
+
+/** رقم الصفحة لكل فقرة: آخر علامة [صN] قبلها أو فيها */
+export function pdfPagesOf(texts, from, to) {
+  let last = null;
+  for (let i = 0; i < from; i++) for (const m of String(texts[i]).matchAll(/\[ص(\d+)\]/g)) last = +m[1];
+  const pages = new Set(last ? [last] : []);
+  for (let i = from; i < to; i++) for (const m of String(texts[i]).matchAll(/\[ص(\d+)\]/g)) pages.add(+m[1]);
+  return [...pages];
+}
+
+export function notesPlanPrompt(meta, numbered, opts = {}) {
+  const r = notesPlanPromptBase(meta, numbered, opts);
+  return isPdf(meta) ? { system: pdfWording(r.system), user: pdfWording(r.user) } : r;
+}
+
+export function reviewNotesPrompt(meta, notes, transcript, opts = {}) {
+  const r = reviewNotesPromptBase(meta, notes, transcript, opts);
+  return isPdf(meta) && opts.lang !== 'en' ? { system: pdfWording(r.system), user: pdfWording(r.user) } : r;
+}
+
+export function notesSectionPrompt(meta, s, opts = {}) {
+  if (!isPdf(meta) || opts.lang === 'en') return notesSectionPromptBase(meta, s, opts);
+  const { slideFigs = [], ...rest } = opts;
+  const base = notesSectionPromptBase(meta, s, { ...rest, images: false, slides: null, slideFigs: [] });
+  const markup = NOTES_RULES.ar.slice(NOTES_RULES.ar.indexOf('3) الوضوح والترتيب')).replace('3) الوضوح والترتيب', '4) الوضوح والترتيب');
+  const system = `${PDF_NOTES_RULES}${markup}${slideFigs.length ? `\n\n${PDF_FIG_RULES}` : ''}\n\nأخرج نص الشرح فقط، بدون مقدمة أو خاتمة أو أي تعليق منك.`;
+  const figs = slideFigs.length
+    ? `صور هذا الجزء (ضع كل واحدة بسطر @slide بعد فقرتها):\n${slideFigs.map((f) => `- ص${f.page}: ${f.what}`).join('\n')}`
+    : 'لا توجد صور في صفحات هذا الجزء، فلا تكتب أي سطر @slide.';
+  let user = pdfWording(base.user)
+    .replace(/نص الملف هذا الجزء \((\d+) كلمة\)/, 'نص هذا الجزء من ملف المحاضرة ($1 كلمة)')
+    .replace('اكتب الآن الشرح المفصل لهذا الجزء كاملاً وفق القواعد.', `${figs}\n\nاكتب الآن الشرح المفصل لهذا الجزء كاملاً بالعربية وفق القواعد.`)
+    .replace('اكتب الآن النقاط الامتحانية المكثفة لهذا الجزء وفق القواعد.', `${figs}\n\nاكتب الآن النقاط الامتحانية المكثفة لهذا الجزء بالعربية وفق القواعد.`);
   return { system, user };
 }

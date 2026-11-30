@@ -240,12 +240,9 @@
 .blk.note { padding: 10px 16px; background: #fff5dc; border-inline-start: 4px solid #f5a524; border-radius: 0 12px 12px 0; }
 .blk.note .tag { display: inline-block; margin-inline-end: 8px; font-size: 0.76rem; font-weight: 700; color: #8a4f00; background: #ffdf9e; padding: 0 9px; line-height: 1.8; border-radius: 6px; }
 .blk.note.convert { background: #f1eaff; border-inline-start-color: #7a19c4; }
-/* ترجمة PDF ثنائية: الفقرة الإنجليزية تحت فقرتها العربية، أهدأ منها وباتجاهها */
-.blk.tw { margin-top: -4px; margin-bottom: 18px; padding: 8px 14px; background: #f7f4ff; border-inline-start: 3px solid #c9b8f5; border-radius: 0 10px 10px 0; color: #3d3360; font-size: 0.95em; }
-.blk.tw .txt, .blk.tw li { font-family: var(--font-latin, 'IBM Plex Sans'), var(--font-body); }
-.blk.tw.note { background: #fffaee; border-inline-start-color: #f5c46a; }
 .pdf-slab { margin-top: -4px; }
-.pdf-types .type-letter { font-family: var(--font-display); font-size: 1rem; }
+.pdf-what { cursor: default; }
+.pdf-what .type-letter .icon { width: 26px; height: 26px; }
 .blk.note.convert .tag { color: #4d1ace; background: #ddd0ff; }
 .blk.note.convert .mini { margin-top: 8px; }
 .blk.fig { margin: 22px 0; text-align: center; }

@@ -1,7 +1,7 @@
 // doc.js — عرض الملزمة وتعديلها: نص، جداول، مصطلحات، صور، قاموس، النص المفرّغ الأصلي، وتصدير PDF.
 
 import { h, icon, clear, sheet, confirm, fmtSize, countOf } from './ui.js';
-import { splitInline, inlineRuns, blockText, stripMarkup, countWords, uid, isNotes, isPdfMode, MODE_LABEL, qualityGate } from './text.js';
+import { splitInline, inlineRuns, blockText, stripMarkup, countWords, uid, isNotes, fromPdf, MODE_LABEL, qualityGate } from './text.js';
 import { NOTE_TYPES, loadEngine } from './run.js';
 import { buildPdfHtml, buildPdfParts, pdfLangs, fmtDate, fmtDuration, dirOf } from './pdf.js';
 import { pagedRuntime } from './paged.js';
@@ -101,7 +101,7 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
   const metaLine = h('div', { class: 'doc-meta' });
   const paintMeta = () => {
     clear(metaLine);
-    for (const v of [doc.meta.lecturer, fmtDate(doc.meta.date), doc.duration ? fmtDuration(doc.duration) : '', doc.stats.pages && isPdfMode(doc.meta.mode) ? `${doc.stats.pages} صفحة` : '', `${(doc.stats.words || 0).toLocaleString('en-US')} كلمة`, doc.stats.sections ? countOf(doc.stats.sections, ['قسم واحد', 'قسمان', 'أقسام', 'قسماً']) : '', doc.terms?.length ? `${doc.terms.length} مصطلح` : '']) if (v) metaLine.append(h('span', null, v));
+    for (const v of [doc.meta.lecturer, fmtDate(doc.meta.date), doc.duration ? fmtDuration(doc.duration) : '', doc.stats.pages && fromPdf(doc.meta) ? `${doc.stats.pages} صفحة` : '', `${(doc.stats.words || 0).toLocaleString('en-US')} كلمة`, doc.stats.sections ? countOf(doc.stats.sections, ['قسم واحد', 'قسمان', 'أقسام', 'قسماً']) : '', doc.terms?.length ? `${doc.terms.length} مصطلح` : '']) if (v) metaLine.append(h('span', null, v));
   };
   paintMeta();
   if (doc.meta.subject) paper.append(h('div', { class: 'doc-kicker' }, doc.meta.subject));
@@ -115,6 +115,8 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
 
   // مقاطع عُلّمت للمراجعة أثناء الاستماع تبقى في doc.stats.review للتشخيص فقط (لا تُعرض ولا تدخل الـ PDF)
   const notes = isNotes(doc.meta.mode);
+  // مشروحة من ملف PDF المحاضرة (لا تسجيل): العبارات عن الملف
+  const pdfMode = fromPdf(doc.meta);
   // النسخة الثانية (الترجمة): عرض بلغة واحدة في كل مرة، والـ PDF يحوي اللغتين
   const hasAlt = !!doc.alt?.blocks?.length;
   let view = 'main';
@@ -124,7 +126,8 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
     const a = doc.stats.audit;
     paper.append(h('div', { class: 'doc-badges' },
       h('span', { class: 'badge mode ltr' }, MODE_LABEL[doc.meta.mode] || 'Notes'),
-      a ? h('span', { class: 'badge ok', title: a.verdict || '' }, icon('check'), a.fixes || a.added ? `روجعت: ${[a.fixes ? countOf(a.fixes, ['تصحيح', 'تصحيحان', 'تصحيحات', 'تصحيحاً']) : '', a.added ? countOf(a.added, ['إضافة', 'إضافتان', 'إضافات', 'إضافة']) : ''].filter(Boolean).join('، ')}` : 'روجعت مقابل التسجيل') : null,
+      pdfMode ? h('span', { class: 'badge' }, icon('book'), `شرح ملف PDF · ${doc.stats.pages || ''} صفحة`) : null,
+      a ? h('span', { class: 'badge ok', title: a.verdict || '' }, icon('check'), a.fixes || a.added ? `روجعت: ${[a.fixes ? countOf(a.fixes, ['تصحيح', 'تصحيحان', 'تصحيحات', 'تصحيحاً']) : '', a.added ? countOf(a.added, ['إضافة', 'إضافتان', 'إضافات', 'إضافة']) : ''].filter(Boolean).join('، ')}` : pdfMode ? 'روجعت مقابل الملف' : 'روجعت مقابل التسجيل') : null,
       doc.slides?.pages?.length ? h('span', { class: 'badge' }, icon('book'), `${doc.slides.pages.length} سلايد`) : null,
       hasAlt ? h('span', { class: 'badge' }, icon('text'), 'عربي + English') : null,
       doc.stats.gate && !doc.stats.gate.onOpen ? h('span', { class: 'badge ok', title: 'فحص آلي لكل الصفحات قبل التسليم: تكرار، فقرات مكررة، كتل فارغة' }, icon('check'), 'فُحصت كل الصفحات') : null));
@@ -138,16 +141,8 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
       paper.append(seg);
     }
   }
-  // ترجمة ملف PDF: نوعها وعدد صوره
-  const pdfMode = isPdfMode(doc.meta.mode);
-  if (pdfMode) {
-    const figs = doc.blocks.filter((b) => b.t === 'fig').length;
-    paper.append(h('div', { class: 'doc-badges' },
-      h('span', { class: 'badge mode' }, MODE_LABEL[doc.meta.mode]),
-      figs ? h('span', { class: 'badge' }, icon('book'), `${figs} صورة من المحاضرة`) : null));
-  }
   // أجزاء بقيت نصاً مفرّغاً (doc.stats.fallback) أو بلا Gemini: لا ملاحظة تشبه الخطأ للمستخدم (تبقى في التشخيص)
-  if (!notes && !pdfMode && doc.blocks.length) {
+  if (!notes && doc.blocks.length) {
     paper.append(h('div', { class: 'blk note convert' }, h('span', { class: 'tag' }, 'جديد'),
       'هذي الملزمة نص مفرّغ كما قيل. تكدر تحوّلها لشرح مفصّل ومرتب بعناوين ونقاط وجداول وصور مطابقة، بدون ما تعيد رفع التسجيل.',
       h('div', null, h('button', { class: 'mini', onclick: () => rewrite() }, icon('book'), 'حوّلها لشرح مفصّل'))));
@@ -238,7 +233,6 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
     else if (b.t === 'mcq') node = mcqEl(b, grip);
     else node = h('div', { class: 'blk' }); // نوع غير معروف: لا يُعرض
     node.dataset.id = b.id;
-    if (b.tw) node.classList.add('tw'); // ترجمة PDF ثنائية: الإنجليزية تحت فقرتها العربية
     return node;
   }
 
@@ -636,7 +630,7 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
       else if (b.items) { const ul = h('ul', { dir: dirOf(b.items.join(' ')) }); for (const it of b.items) ul.append(fill(h('li'), it)); list.append(ul); }
       else list.append(fill(h(b.t === 'note' ? 'blockquote' : 'p', { dir: dirOf(blockText(b)) }), blockText(b)));
     }
-    sheet({ title: 'النص المفرّغ من التسجيل', wide: true, body: h('div', { class: 'stack' },
+    sheet({ title: pdfMode ? 'نص ملف PDF المحاضرة' : 'النص المفرّغ من التسجيل', wide: true, body: h('div', { class: 'stack' },
       h('p', { class: 'dim' }, 'هذا كلام المحاضر كما سُمع من التسجيل، ومنه كُتب الشرح.'),
       h('div', { class: 'row' }, h('button', { class: 'btn small ghost', onclick: async () => { try { await navigator.clipboard.writeText(plainText(doc.transcript)); ctx.toast('انتسخ النص المفرّغ.', 'ok'); } catch { ctx.toast('تعذّر النسخ.', 'err'); } } }, icon('copy'), 'نسخ النص المفرّغ')),
       list) });
@@ -650,7 +644,7 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
     // اختيار نوع الملزمة الجديدة (النوع المتكامل فقط إذا كانت السلايدات محفوظة مع المحاضرة)
     const types = NOTE_TYPES.filter((t) => t.id !== 'integrated' || doc.slides?.pages?.length);
     const s = sheet({ title: 'اكتبها من جديد كـ…', body: h('div', { class: 'stack' },
-      h('p', { class: 'dim' }, 'تُكتب ملزمة جديدة من نفس التسجيل بدون إعادة رفعه، وتبقى هذي كما هي.'),
+      h('p', { class: 'dim' }, pdfMode ? 'تُكتب ملزمة جديدة من نفس ملف PDF بدون إعادة رفعه، وتبقى هذي كما هي.' : 'تُكتب ملزمة جديدة من نفس التسجيل بدون إعادة رفعه، وتبقى هذي كما هي.'),
       h('div', { class: 'types' }, types.map((t) => h('button', { type: 'button', class: 'type', onclick: () => { s.close(); ctx.go('rewrite', { id: doc.id, mode: t.id }); } },
         h('span', { class: 'type-letter' }, t.letter), h('span', { class: 'type-body' }, h('b', { class: 'ltr' }, t.name), h('span', null, t.title)), h('span', { class: 'type-check' }, icon('check')))))) });
   }
@@ -660,7 +654,8 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
       h('button', { onclick: () => { s.close(); exportPdf(); } }, icon('download'), 'تحميل PDF'),
       h('button', { onclick: () => { s.close(); printDoc(); } }, icon('print'), 'طباعة'),
       h('button', { onclick: async () => { s.close(); try { await navigator.clipboard.writeText(plainText()); ctx.toast('انتسخ النص.', 'ok'); } catch { ctx.toast('تعذّر النسخ.', 'err'); } } }, icon('copy'), 'نسخ النص'),
-      doc.transcript?.length ? h('button', { onclick: () => { s.close(); openTranscript(); } }, icon('text'), 'النص المفرّغ من التسجيل') : null,
+      doc.transcript?.length ? h('button', { onclick: () => { s.close(); openTranscript(); } }, icon('text'), pdfMode ? 'نص ملف PDF المحاضرة' : 'النص المفرّغ من التسجيل') : null,
+      // ملف PDF: إعادة الكتابة تحتاج صور صفحاته (لا تُحفظ)، فتُرفع من جديد بدلها
       pdfMode ? null : h('button', { onclick: () => { s.close(); rewrite(); } }, icon('book'), notes ? 'اكتبها من جديد بنوع آخر' : 'حوّلها لملزمة مشروحة'),
       h('button', { class: 'red', onclick: async () => {
         s.close();

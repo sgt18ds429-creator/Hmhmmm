@@ -206,6 +206,7 @@ const ERRORS = {
   bad_pdf: ['ما قدرت أقرأ ملف PDF', 'الملف تالف أو مو PDF. جرّب ملفاً ثانياً.', 'home'],
   password: ['ملف PDF مقفول بكلمة مرور', 'فك القفل من برنامج PDF ثم ارفعه مرة ثانية.', 'home'],
   pdf_no_text: ['ما لكيت نص بالملف', 'هذا الملف صور بدون نص، وقراءته تحتاج المفتاح الأول. اربطه وجرّب مرة ثانية.', 'link'],
+  pdf_not_lecture: ['هذا الملف مو محاضرة', 'ما لكيت بالملف مادة علمية أشرحها. تأكد إنه ملف المحاضرة نفسه وجرّب مرة ثانية.', 'home'],
   too_many: ['ملف PDF كبير جداً', 'الحد 160 صفحة. قسّم الملف أو ارفع الجزء الذي يخص المحاضرة.', 'home'],
   slides_unsupported: ['المتصفح قديم على ملف PDF', 'قراءة السلايدات تحتاج iOS 16.4 أو أحدث. حدّث الجهاز أو اختر النوع A أو B.', 'home'],
 };
@@ -347,7 +348,7 @@ function runScreen(ctx, el, { title, stages: stageNames, weights, retry, auto = 
     for (const { blocks, reset } of q) showLive(blocks, { reset });
   }
   const pending = new Map();
-  let nextLive = 0, showingNotes = false, stageNow = '', imagesPicked = 0, writeLabel = 'أكتب الشرح المفصل';
+  let nextLive = 0, showingNotes = false, stageNow = '', imagesPicked = 0;
   function showParts() {
     while (pending.has(nextLive)) {
       const blocks = parseMarkup(pending.get(nextLive).markup);
@@ -403,11 +404,10 @@ function runScreen(ctx, el, { title, stages: stageNames, weights, retry, auto = 
     } else if (e.type === 'reviewed') {
       status.textContent = e.fixes || e.added ? `تمت المراجعة: ${[e.fixes ? countOf(e.fixes, ['تصحيح واحد', 'تصحيحان', 'تصحيحات', 'تصحيحاً']) : '', e.added ? countOf(e.added, ['إضافة واحدة', 'إضافتان', 'إضافات', 'إضافة']) : ''].filter(Boolean).join(' و ')}` : 'تمت المراجعة: الملزمة مطابقة للتسجيل';
     } else if (e.type === 'notes') {
-      if (e.label) writeLabel = e.label; // ترجمة ملف PDF: عبارات الترجمة بدل «الشرح»
-      if (e.stage === 'slides') status.textContent = e.label ? `أطلّع صور المحاضرة من صفحاتها (${e.pages} صفحة)` : `أفحص صور السلايدات (${e.pages} صفحة)`;
+      if (e.stage === 'slides') status.textContent = `أفحص صور السلايدات (${e.pages} صفحة)`;
       else if (e.stage === 'plan') status.textContent = 'أفهم المحاضرة وأقسّمها حسب المواضيع';
       else if (e.stage === 'write') {
-        status.textContent = `${writeLabel} (${countOf(e.total, ['جزء واحد', 'جزآن', 'أجزاء', 'جزءاً'])}). الجزء يأخذ دقيقة أو دقيقتين`;
+        status.textContent = `أكتب الشرح المفصل (${countOf(e.total, ['جزء واحد', 'جزآن', 'أجزاء', 'جزءاً'])}). الجزء يأخذ دقيقة أو دقيقتين`;
         clear(strip);
         for (let i = 0; i < e.total; i++) strip.append(h('i'));
         P.write = 0.03;
@@ -423,7 +423,7 @@ function runScreen(ctx, el, { title, stages: stageNames, weights, retry, auto = 
         writing.start.delete(e.index);
         writing.done = e.done;
         if (cell) cell.className = e.fallback ? 'review' : 'done';
-        status.textContent = e.done < e.total ? `${writeLabel}: جاهز ${e.done} من ${e.total}${imagesPicked ? ` · صور مطابقة: ${imagesPicked}` : ''}` : writeLabel === 'أكتب الشرح المفصل' ? 'أراجع الشرح وأجهّز الخطوة الأخيرة' : 'أرتّب الصور وأجهّز الملزمة';
+        status.textContent = e.done < e.total ? `أكتب الشرح المفصل: جاهز ${e.done} من ${e.total}${imagesPicked ? ` · صور مطابقة: ${imagesPicked}` : ''}` : 'أراجع الشرح وأجهّز الخطوة الأخيرة';
         P.write = Math.max(P.write, e.done / e.total);
         showLive(parseMarkup(e.markup), { reset: !showingNotes, keep: 18 });
         showingNotes = true;
@@ -762,45 +762,30 @@ export async function viewRewrite(ctx, el, { id, mode = 'notes' }) {
   }
 }
 
-// ───────────── ملف PDF ← ملزمة مترجمة ─────────────
-
-/** أنواع ترجمة ملف PDF كما تظهر للطالب */
-export const PDF_TYPES = [
-  { id: 'pdfar', letter: 'ع', name: 'عربي', title: 'المحاضرة كاملة بالعربي', desc: 'كل كلام المحاضرة يتحوّل عربي بدون أي اختصار، والمصطلحات الطبية تبقى بالإنجليزي، ومعها صور المحاضرة نفسها.' },
-  { id: 'pdfbi', letter: 'ع+E', name: 'عربي + English', title: 'فقرة عربي وفقرة إنجليزي', desc: 'كل فقرة من المحاضرة بالعربي وتحتها نفس الفقرة بالإنجليزي، بدون اختصار، والمصطلحات بالإنجليزي، ومعها صور المحاضرة.' },
-];
+// ───────────── ملف PDF ← شرح تفصيلي ─────────────
 
 export function viewPdfNew(ctx, el, { file }) {
-  ctx.setBar('sub', { title: 'ترجمة ملف PDF' });
+  ctx.setBar('sub', { title: 'شرح ملف PDF' });
   ctx.ribbon.set({ alpha: 0 });
-  const form = { title: '', subject: '', lecturer: '', date: today(), mode: 'pdfar' };
-  const startBtn = h('button', { class: 'btn wide', onclick: start }, 'ابدأ الترجمة');
+  const form = { title: '', subject: '', lecturer: '', date: today() };
+  const startBtn = h('button', { class: 'btn wide', onclick: start }, 'ابدأ الشرح');
   const field = (label, key, attrs = {}) => {
     const input = h('input', { type: 'text', value: form[key], dir: 'auto', ...attrs, oninput: () => { form[key] = input.value; } });
     return { input, el: h('label', { class: 'field' }, h('span', null, label), input) };
   };
-  const fTitle = field('عنوان المحاضرة', 'title', { placeholder: 'اتركه فارغاً ويؤخذ من الملف', maxLength: 140 });
+  const fTitle = field('عنوان المحاضرة', 'title', { placeholder: 'اتركه فارغاً ويُقترح تلقائياً', maxLength: 140 });
   const fSubject = field('المادة', 'subject', { placeholder: 'مثال: التشريح الشعاعي', maxLength: 80, list: 'mv-subjects' });
   const fLecturer = field('اسم التدريسي', 'lecturer', { placeholder: 'اختياري', maxLength: 80 });
   const subjects = h('datalist', { id: 'mv-subjects' });
-  const types = h('div', { class: 'types pdf-types', role: 'radiogroup', 'aria-label': 'نوع الترجمة' });
-  function paintTypes() {
-    clear(types);
-    for (const t of PDF_TYPES) {
-      const on = form.mode === t.id;
-      types.append(h('button', { type: 'button', class: `type${on ? ' on' : ''}`, role: 'radio', 'aria-checked': String(on), onclick: () => { form.mode = t.id; paintTypes(); } },
-        h('span', { class: 'type-letter' }, t.letter),
-        h('span', { class: 'type-body' }, h('b', null, t.name), h('span', null, t.title), h('small', null, t.desc)),
-        h('span', { class: 'type-check' }, icon('check'))));
-    }
-  }
-  paintTypes();
   const old = !modernJs();
   if (old) startBtn.disabled = true;
   el.append(h('div', { class: 'stack lg' },
     h('div', { class: 'filecard pdf' }, icon('book'), h('div', null, h('b', { dir: 'auto' }, file.name || 'ملف PDF'), h('small', null, `${fmtSize(file.size)} · ملف PDF المحاضرة`))),
     old ? h('div', { class: 'banner' }, icon('warn'), h('span', null, 'قراءة ملف PDF تحتاج نظاماً أحدث (iOS 16.4 أو أحدث). حدّث الجهاز وجرّب مرة ثانية.')) : null,
-    h('div', { class: 'field' }, h('span', null, 'شكل الترجمة'), types),
+    h('div', { class: 'type on pdf-what' },
+      h('span', { class: 'type-letter' }, icon('book')),
+      h('span', { class: 'type-body' }, h('b', null, 'شرح تفصيلي بالعربي'), h('span', null, 'كل المحاضرة مشروحة ومرتبة، والمصطلحات الطبية بالإنجليزي'),
+        h('small', null, 'يقرأ الملف كله ويشرح كل نقطة بيه بالعربي شرح واضح ومرتب بعناوين ونقاط وجداول، بدون ما يسقط شي، وصور المحاضرة كلها جنب فقراتها. وبآخره أهم النقاط وقاموس المصطلحات وخريطة ذهنية.'))),
     h('div', { class: 'stack' }, fTitle.el, h('div', { class: 'grid2' }, fSubject.el, fLecturer.el), subjects),
     startBtn));
   db.getPref('form').then((saved) => {
@@ -808,17 +793,15 @@ export function viewPdfNew(ctx, el, { file }) {
     for (const k of ['subject', 'lecturer']) if (saved[k]) form[k] = saved[k];
     fSubject.input.value = form.subject; fLecturer.input.value = form.lecturer;
   });
-  db.getPref('pdf-mode').then((m) => { if (m === 'pdfar' || m === 'pdfbi') { form.mode = m; paintTypes(); } });
   db.getPref('subjects', []).then((list) => { for (const s of list || []) subjects.append(h('option', { value: s })); });
   // نسخة بذاكرة الصفحة (ملف «الملفات» بالآيفون يصير غير مقروء إذا الصفحة راحت للخلفية)
-  let ready = ownCopy(file).then((c) => { file = c; }, () => {});
+  const ready = ownCopy(file).then((c) => { file = c; }, () => {});
 
   async function start() {
     if (startBtn.disabled) return;
     startBtn.disabled = true;
     await ready;
-    const meta = { mode: form.mode, title: form.title.trim(), subject: form.subject.trim(), lecturer: form.lecturer.trim(), date: form.date, images: true };
-    db.setPref('pdf-mode', meta.mode);
+    const meta = { title: form.title.trim(), subject: form.subject.trim(), lecturer: form.lecturer.trim(), date: form.date };
     if (meta.subject) db.getPref('subjects', []).then((list) => db.setPref('subjects', [meta.subject, ...(list || []).filter((s) => s !== meta.subject)].slice(0, 12)));
     ctx.go('pdfrun', { file, meta }, { replace: true });
   }
@@ -826,11 +809,12 @@ export function viewPdfNew(ctx, el, { file }) {
 
 export function viewPdfRun(ctx, el, { file, meta }) {
   const screen = runScreen(ctx, el, {
-    title: 'جارِ الترجمة',
-    stages: [['slides', 'قراءة الملف'], ['write', meta.mode === 'pdfbi' ? 'الترجمة والترتيب' : 'الترجمة'], ['done', 'جاهز']],
+    title: 'جارِ الشرح',
+    stages: [['slides', 'قراءة الملف'], ['write', 'الفهم والكتابة'], ['review', 'المراجعة'], ['figures', 'الصور والقاموس'], ['done', 'جاهز']],
     weights: { transcribe: 0, write: 0.86 },
     retry: () => ctx.go('pdfrun', { file, meta }, { replace: true }),
   });
+  const job = `pdf${hash([file.name, file.size, file.lastModified].join('|'))}`; // الأقسام المكتوبة تُحفظ: إعادة المحاولة تكمل من مكانها
   (async () => {
     try {
       const [caps, { PipelineError }] = await Promise.all([ctx.caps || ctx.loadCaps(), loadEngine()]);
@@ -846,11 +830,15 @@ export function viewPdfRun(ctx, el, { file, meta }) {
         if (e instanceof mod.SlidesError) throw new PipelineError(e.code, e.message);
         throw e;
       }
-      screen.emit({ type: 'stage', name: 'write' });
-      const doc = await run.runPdfLecture({ slides, meta, caps, io: ctx.io, emit: screen.emit, signal: screen.signal });
+      const doc = await run.runPdfNotes({
+        slides, meta, caps, io: ctx.io, emit: screen.emit, signal: screen.signal,
+        checkpoint: { get: (k) => db.getPart(job, k).catch(() => null), set: (k, p) => db.setPart(job, k, p).catch(() => {}) },
+      });
       if (screen.stopped) return;
       doc.partial = false;
+      slimFigures(doc);
       const saved = await saveFinal(doc);
+      if (saved) await db.clearParts(job).catch(() => {});
       ctx.api('/api/done', { method: 'POST', body: {} }).then(() => ctx.refreshSession()).catch(() => {});
       screen.finish(doc, { mem: saved ? null : doc });
     } catch (e) {

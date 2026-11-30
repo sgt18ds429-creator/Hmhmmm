@@ -10,7 +10,7 @@ import { viewNew, viewRun, viewRewrite, openRecorder, loadEngine, viewPdfNew, vi
 import { viewDoc } from './doc.js';
 
 // نوع الملزمة في قائمة «محاضراتي»
-const LIST_LABEL = { highyield: 'High-Yield', notes: 'شرح مفصّل', integrated: 'ملزمة متكاملة', transcript: 'نص مفرّغ', pdfar: 'ترجمة PDF عربي', pdfbi: 'ترجمة PDF عربي + English' };
+const LIST_LABEL = { highyield: 'High-Yield', notes: 'شرح مفصّل', integrated: 'ملزمة متكاملة', transcript: 'نص مفرّغ' };
 
 /** عدد المفاتيح بالعربي: مفتاح، مفتاحين، 3 مفاتيح. */
 const keysLabel = (n) => (n <= 1 ? 'مفتاح واحد' : n === 2 ? 'مفتاحين' : `${n} مفاتيح`);
@@ -40,7 +40,7 @@ export async function start(MV, root) {
   const bar = h('header', { class: 'bar' });
   const main = h('div', { class: 'view-host' });
   const fileInput = h('input', { type: 'file', accept: ACCEPT, hidden: true, onchange: () => { const f = fileInput.files?.[0]; fileInput.value = ''; if (f) go('new', { file: f }); } });
-  // ملف PDF محاضرة ← ترجمة عربية كاملة (أو عربي + English)
+  // ملف PDF محاضرة ← شرح تفصيلي بالعربي بصور المحاضرة (pdfdoc.js)
   const pdfInput = h('input', { type: 'file', accept: '.pdf,application/pdf', hidden: true, onchange: () => { const f = pdfInput.files?.[0]; pdfInput.value = ''; if (f) go('pdfnew', { file: f }); } });
   root.append(bar, main, fileInput, pdfInput);
 
@@ -191,7 +191,7 @@ export async function start(MV, root) {
       rise(slab),
       rise(h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: () => (noKeys ? go('link') : openRecorder(ctx)) }, icon('mic'), 'تسجيل مباشر'))),
       rise(h('button', { class: 'slab small pdf-slab', onclick: () => (noKeys ? go('link') : pickPdf()) },
-        icon('book'), h('strong', null, 'ارفع ملف PDF المحاضرة'), h('span', null, 'يترجمه عربي، أو فقرة عربي وفقرة English، كامل بدون اختصار وبصور المحاضرة نفسها'))),
+        icon('book'), h('strong', null, 'ارفع ملف PDF المحاضرة'), h('span', null, 'يشرحه لك بالعربي شرح تفصيلي ومرتب، والمصطلحات بالإنجليزي، وصور المحاضرة جنب فقراتها'))),
       rise(h('div', { class: 'stack' }, h('h2', { class: 'h-section' }, 'محاضراتي'), list))));
 
     // تسجيلات مباشرة محفوظة لم تتحوّل بعد، وتحويل انقطع قبل أن يكمل
@@ -213,7 +213,7 @@ export async function start(MV, root) {
         h('span', { class: 'lec-ic' }, icon('book')),
         h('b', { dir: 'auto' }, it.title || 'محاضرة بدون عنوان'),
         icon('back'),
-        h('small', null, [LIST_LABEL[it.mode] || 'نص مفرّغ', it.subject, it.duration ? fmtDuration(it.duration) : '', it.pages ? `${it.pages} صفحة` : '', `${it.words.toLocaleString('en-US')} كلمة`, fmtAgo(it.createdAt)].filter(Boolean).join('  ·  ')));
+        h('small', null, [it.source === 'pdf' ? 'شرح ملف PDF' : LIST_LABEL[it.mode] || 'نص مفرّغ', it.subject, it.duration ? fmtDuration(it.duration) : '', it.pages ? `${it.pages} صفحة` : '', `${it.words.toLocaleString('en-US')} كلمة`, fmtAgo(it.createdAt)].filter(Boolean).join('  ·  ')));
       if (i < 12) { card.classList.add('rise'); card.style.setProperty('--i', String(order + i)); }
       list.append(card);
     });
