@@ -1409,6 +1409,40 @@ test('طلب تجاوز 100 ثانية (524 من Cloudflare): النموذج ا�
   assert.ok(engine.gem.items[0].until > Date.now(), 'البطيء في تهدئة');
 });
 
+test('نموذج علق مرتين (524) بنفس التحويل: يُترك ربع ساعة، فلا يضيع وقت الأقسام الباقية عليه', async () => {
+  const calls = [];
+  const ok = { ok: true, status: 200, data: { candidates: [{ content: { parts: [{ text: 'تم' }] }, finishReason: 'STOP' }] } };
+  const io = { sleep: async () => {}, async gemini(model) { calls.push(model); return model === 'gemini-slow' ? { ok: false, status: 524, data: null } : ok; } };
+  const engine = new Engine(io, { gemini: true, groq: false, geminiModels: ['gemini-slow', 'gemini-fast'], groqModels: [], sttModels: [] });
+  const slow = engine.gem.items[0];
+  await engine.gemini({ system: 's', parts: [] });
+  slow.until = 0; // انتهت تهدئة المرة الأولى (دقيقة ونص): يُجرَّب مرة ثانية
+  await engine.gemini({ system: 's', parts: [] });
+  assert.ok(slow.until - Date.now() > 14 * 60_000, 'بعد المرة الثانية: ربع ساعة');
+  calls.length = 0;
+  for (let i = 0; i < 4; i++) await engine.gemini({ system: 's', parts: [] });
+  assert.deepEqual(calls, ['gemini-fast', 'gemini-fast', 'gemini-fast', 'gemini-fast']);
+});
+
+test('تفريغ مقطع علق 100 ثانية (524): لا يُعاد على نفس النموذج، يرجع فوراً حتى يكمل Whisper', async () => {
+  let calls = 0;
+  const io = { sleep: async () => {}, blobToBase64: async () => 'AAAA', async gemini() { calls++; return { ok: false, status: 524, data: null }; } };
+  const engine = new Engine(io, { gemini: true, groq: true, geminiModels: ['gemini-3.5-flash'], transcribeModels: ['gemini-3.5-transcribe'], groqModels: [], sttModels: ['whisper-large-v3'] });
+  assert.equal(engine.tx.items.length, 1);
+  const r = await engine.transcribe({ blob: new Blob(['x']), ext: 'ogg', mime: 'audio/ogg', index: 0 }, { data: 'AAAA' });
+  assert.equal(r, null);
+  assert.equal(calls, 1, 'محاولة وحدة بس');
+  assert.ok(engine.tx.items[0].until - Date.now() > 9 * 60_000, 'النموذج متروك 10 دقائق');
+});
+
+test('نماذج 3.7 و3.8 ما تقبل مستوى التفكير «minimal»: تنطلب بـ low من أول طلب (بلا طلب فاشل)', async () => {
+  const levels = [];
+  const io = { sleep: async () => {}, async gemini(model, body) { levels.push([model, body.generationConfig.thinkingConfig?.thinkingLevel]); return { ok: true, status: 200, data: { candidates: [{ content: { parts: [{ text: 'تم' }] }, finishReason: 'STOP' }] } }; } };
+  const engine = new Engine(io, { gemini: true, groq: false, geminiModels: ['gemini-3.8-flash'], groqModels: [], sttModels: [] });
+  await engine.gemini({ system: 's', parts: [], thinking: 'minimal' });
+  assert.deepEqual(levels, [['gemini-3.8-flash', 'low']]);
+});
+
 test('بلا Gemini وحصة Groq للساعة خلصت: يتوقف فوراً بموعد رجوعها (لا انتظار بلا تقدم)، والتقرير يذكر نوع الحد', async () => {
   const { Engine, PipelineError, engineReport } = await import('../public/app/pipeline.js');
   let calls = 0;

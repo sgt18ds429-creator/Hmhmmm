@@ -65,7 +65,8 @@ function fatalFromServer(res, provider) {
 }
 
 // نماذج رفضت مستوى التفكير «minimal» (gemini-3.7/3.8-flash): تُحفظ بالجهاز، فلا يضيع طلب فاشل على كل تحويل
-const NO_MINIMAL = new Set((() => { try { return JSON.parse(localStorage.getItem('mv-no-minimal') || '[]'); } catch { return []; } })());
+// معروفة مسبقاً من سجلات التحويلات (كل تحويل كان يبدأ بـ 3–5 طلبات فاشلة عليها)
+const NO_MINIMAL = new Set(['gemini-3.7-flash', 'gemini-3.8-flash', ...(() => { try { return JSON.parse(localStorage.getItem('mv-no-minimal') || '[]'); } catch { return []; } })()]);
 function rememberNoMinimal(id) {
   NO_MINIMAL.add(id);
   try { localStorage.setItem('mv-no-minimal', JSON.stringify([...NO_MINIMAL].slice(-20))); } catch {}
@@ -213,7 +214,9 @@ export class Engine {
         continue;
       }
       if (res.status === 404 || res.status === 400 || res.status === 413) { m.dead = true; continue; }
-      if ([500, 502, 503, 504, 520, 522, 524, 0].includes(res.status)) { if (++fails > 3) return null; await this.pause(2500 * fails, 'net'); continue; }
+      // 520–524: المقطع علق 100 ثانية: لا نعيده على نفس النموذج (كل إعادة 100 ثانية أخرى)، يُترك 10 دقائق ويكمل Whisper
+      if (res.status >= 520 && res.status <= 524) { this.tx.cool(m, 10 * 60_000); return null; }
+      if ([500, 502, 503, 504, 0].includes(res.status)) { if (++fails > 3) return null; await this.pause(2500 * fails, 'net'); continue; }
       if (++fails > 3) return null;
     }
     return null;
@@ -364,7 +367,11 @@ export class Engine {
       if (overloaded) {
         netFails++;
         m.fails = (m.fails || 0) + 1;
-        this.gem.cool(m, Math.min(30_000, 6000 * m.fails));
+        // 520–524: الطلب علق 100 ثانية كاملة قبل ما يفشل. نموذج علق مرتين بهذا التحويل يُترك 15 دقيقة (بسجلات
+        // التحويلات البطيئة: نفس النموذج يعلق 8–18 مرة = ربع ساعة ضائعة)، والمرة الأولى دقيقة ونص
+        const hung = res.status >= 520;
+        if (hung) m.hangs = (m.hangs || 0) + 1;
+        this.gem.cool(m, hung ? (m.hangs >= 2 ? 15 * 60_000 : 90_000) : Math.min(30_000, 6000 * m.fails));
         if (netFails > 40 || this.now() - started > patience) return null;
         continue;
       }
