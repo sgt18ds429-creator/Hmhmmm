@@ -1595,7 +1595,7 @@ async function handleApi(request, env, ctx, url) {
     await db.logUsage(auth.code, 'lecture', 0);
     // وقت كل مرحلة وحال النماذج (للتشخيص فقط: من أخّر التحويل)
     const b = await request.json().catch(() => ({}));
-    if (b?.t) db.runDone(auth.code, String(b.t).replace(/\s+/g, ' ').trim().slice(0, 420));
+    if (b?.t) await db.runDone(auth.code, String(b.t).replace(/\s+/g, ' ').trim().slice(0, 420));
     return json({ ok: true });
   }
 
