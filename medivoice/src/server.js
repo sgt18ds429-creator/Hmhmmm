@@ -572,6 +572,12 @@ export class MediVoiceStore extends DurableObject {
   }
 
   /** خطأ غير متوقع أثناء تحويل عند الطالب: يُسجَّل للتشخيص (لا يظهر في سجل النشاط)، 12 بالساعة لكل كود */
+  runDone(code, detail) {
+    if (!this.#allow(`run:${code}`, 3600_000, 30)) return;
+    this.#hit(`run:${code}`);
+    this.#event('run_done', { code, detail });
+  }
+
   clientError(code, detail) {
     if (!this.#allow(`diag:${code}`, 3600_000, 12)) return;
     this.#hit(`diag:${code}`);
@@ -792,7 +798,10 @@ export class MediVoiceStore extends DurableObject {
     try { sizes.db_bytes = this.sql.databaseSize; } catch {}
     const hours = this.#all('SELECT CAST((ts - ?) / ? AS INTEGER) AS h, kind, COUNT(*) AS n, SUM(sec) AS sec, COUNT(DISTINCT code) AS users FROM usage WHERE ts >= ? GROUP BY h, kind ORDER BY h', dayStart(), HOUR, dayStart());
     const notes = this.#all('SELECT code, hint, note, ts FROM key_notes ORDER BY ts DESC').map((n) => ({ ...n, code: displayCode(n.code), hint: `…${String(n.hint).slice(-4)}` }));
-    return { ok: true, now: Date.now(), build: BUILD, events, share, health, notes, sizes, hours };
+    // استعمال آخر يومين (صف لكل جزء صوت/ملزمة/PDF بوقته): مدة كل تحويل = من أول جزء صوت إلى «اكتملت»
+    const recent = this.#all('SELECT code, kind, sec, ts FROM usage WHERE ts >= ? ORDER BY ts', Date.now() - 2 * DAY).map((r) => ({ ...r, code: displayCode(r.code) }));
+    const runs = this.#all("SELECT ts, code, detail FROM events WHERE type = 'run_done' ORDER BY ts DESC LIMIT 200").map((r) => ({ ...r, code: displayCode(r.code) }));
+    return { ok: true, now: Date.now(), build: BUILD, events, share, health, notes, sizes, hours, recent, runs };
   }
 
   /** للفحص من الخادم فقط (المفاتيح ما تطلع للمتصفح): مفاتيح كود واحد */
@@ -1584,6 +1593,9 @@ async function handleApi(request, env, ctx, url) {
     const auth = await db.authorize(id, {});
     if (!auth.ok) return json(auth, auth.status);
     await db.logUsage(auth.code, 'lecture', 0);
+    // وقت كل مرحلة وحال النماذج (للتشخيص فقط: من أخّر التحويل)
+    const b = await request.json().catch(() => ({}));
+    if (b?.t) db.runDone(auth.code, String(b.t).replace(/\s+/g, ' ').trim().slice(0, 420));
     return json({ ok: true });
   }
 

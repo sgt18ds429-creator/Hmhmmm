@@ -349,6 +349,13 @@ function runScreen(ctx, el, { title, stages: stageNames, weights, retry, auto = 
   }
   const pending = new Map();
   let nextLive = 0, showingNotes = false, stageNow = '', imagesPicked = 0;
+  // وقت كل مرحلة (يُرسل مع «اكتملت» للتشخيص: أي مرحلة أخذت الوقت)
+  const started = Date.now(), stageAt = [];
+  const timing = () => {
+    const m = (ms) => `${Math.floor(ms / 60000)}m${String(Math.round((ms % 60000) / 1000)).padStart(2, '0')}`;
+    const parts = stageAt.map(([n, t], i) => `${n} ${m((stageAt[i + 1]?.[1] ?? Date.now()) - t)}`).filter((x) => !/^done /.test(x));
+    return `${parts.join(' · ')} | total ${m(Date.now() - started)}`;
+  };
   function showParts() {
     while (pending.has(nextLive)) {
       const blocks = parseMarkup(pending.get(nextLive).markup);
@@ -386,6 +393,7 @@ function runScreen(ctx, el, { title, stages: stageNames, weights, retry, auto = 
       paintPct();
     } else if (e.type === 'stage') {
       stageNow = e.name;
+      if (stageAt[stageAt.length - 1]?.[0] !== e.name) stageAt.push([e.name, Date.now()]);
       if (e.name === 'slides') { setStage('slides'); status.textContent = 'أقرأ ملف PDF المحاضرة'; }
       else if (e.name === 'write') { setStage('write'); status.textContent = 'أقرأ المحاضرة كاملة حتى أفهمها'; }
       else if (e.name === 'review') { setStage('review'); status.textContent = 'أراجع الملزمة كاملة مقابل التسجيل قبل التسليم'; P.write = 1; P.extra = 0.02; }
@@ -577,7 +585,7 @@ function runScreen(ctx, el, { title, stages: stageNames, weights, retry, auto = 
     ctx.refreshSession().catch(() => {});
   }
 
-  return { emit, signal: controller.signal, finish, failWith, get stopped() { return controller.signal.aborted || !running; } };
+  return { emit, signal: controller.signal, finish, failWith, timing, get stopped() { return controller.signal.aborted || !running; } };
 }
 
 /**
@@ -700,7 +708,7 @@ export function viewRun(ctx, el, { file, meta, info, pdfFile = null, recId = nul
         db.setPref('active-run', null).catch(() => {});
         if (recId) db.deleteRecording(recId).catch(() => {});
       } else finalMark({ saveFailed: true }); // الملزمة في الذاكرة لتنزيلها؛ لا يُعاد التحويل وحده عند فتح الموقع
-      ctx.api('/api/done', { method: 'POST', body: {} }).then(() => ctx.refreshSession()).catch(() => {});
+      reportDone(ctx, screen, doc);
       screen.finish(doc, { mem: saved ? null : doc });
     } catch (e) {
       finalMark(e?.name === 'AbortError' || e?.code === 'aborted' ? { stopped: true } : { failed: true });
@@ -760,6 +768,16 @@ export async function viewRewrite(ctx, el, { id, mode = 'notes' }) {
   } catch (e) {
     screen.failWith(e);
   }
+}
+
+/** «اكتملت» للخادم مع وقت كل مرحلة وحال النماذج: يظهر بالتشخيص أين ذهب الوقت إذا تأخر التحويل */
+function reportDone(ctx, screen, doc) {
+  loadEngine().then((m) => {
+    const kind = `${doc.meta?.mode || 'notes'}${doc.meta?.source === 'pdf' ? '-pdf' : ''}`;
+    const size = doc.meta?.source === 'pdf' ? `${doc.stats?.pages || 0}p` : `${Math.round((doc.duration || 0) / 60)}min`;
+    const t = `${kind} ${size} | ${screen.timing?.() || ''} | ${m.engineReport?.() || ''}`;
+    return ctx.api('/api/done', { method: 'POST', body: { t } });
+  }).catch(() => ctx.api('/api/done', { method: 'POST', body: {} })).then(() => ctx.refreshSession()).catch(() => {});
 }
 
 // ───────────── ملف PDF ← شرح تفصيلي ─────────────
@@ -839,7 +857,7 @@ export function viewPdfRun(ctx, el, { file, meta }) {
       slimFigures(doc);
       const saved = await saveFinal(doc);
       if (saved) await db.clearParts(job).catch(() => {});
-      ctx.api('/api/done', { method: 'POST', body: {} }).then(() => ctx.refreshSession()).catch(() => {});
+      reportDone(ctx, screen, doc);
       screen.finish(doc, { mem: saved ? null : doc });
     } catch (e) {
       screen.failWith(e);
