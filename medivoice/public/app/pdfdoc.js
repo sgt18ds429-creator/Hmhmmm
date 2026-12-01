@@ -120,10 +120,10 @@ export async function runPdfNotes({ slides, meta, caps, io, emit = () => {}, sig
   emit({ type: 'stage', name: 'write' });
   // صور المحاضرة (فحص واحد بالنظر لكل الصفحات، تعليقاتها بالعربي) وقراءة الصفحات المصوّرة، معاً
   emit({ type: 'notes', stage: 'slides', pages: pages.length });
-  const [figs] = await Promise.all([
-    engine.hasGemini ? detectSlideFigures(engine, pages, 'ar').catch((e) => { if (isFatal(e)) throw e; return []; }) : Promise.resolve([]),
-    readScanned(engine, pages),
-  ]);
+  // فحص الصور يبدأ هسه ويكمل بالتوازي مع قراءة الصفحات المصوّرة وتخطيط الأقسام؛ الكتابة تنتظره فقط قبل أول قسم
+  const figsJob = engine.hasGemini ? detectSlideFigures(engine, pages, 'ar').catch((e) => { if (isFatal(e)) throw e; return []; }) : Promise.resolve([]);
+  figsJob.catch(() => {}); // خطأ قاطع يُرمى عند انتظاره، لا كرفض بلا معالجة
+  await readScanned(engine, pages);
   const source = pagesToSource(pages);
   if (!source.length) throw new PipelineError('pdf_no_text', 'no text');
   const doc = {
@@ -133,17 +133,19 @@ export async function runPdfNotes({ slides, meta, caps, io, emit = () => {}, sig
     lang: 'ar',
     duration: 0,
     blocks: source,
-    pdfFigs: figs,
+    pdfFigs: figsJob,
     terms: [],
-    stats: { pages: pages.length, pdfFigs: figs.length },
+    stats: { pages: pages.length },
   };
   if (!(await writeNotes(doc, engine, { emit, checkpoint }))) throw new PipelineError('pdf_not_lecture', 'not a lecture');
+  const figs = await figsJob;
   doc.blocks = await placePdfFigures(doc.blocks, figs, pages, io);
   delete doc.pdfFigs;
   await complete(doc, engine, { io, emit, review: true });
   doc.lang = 'ar';
   doc.stats.pages = pages.length;
   doc.stats.figures = doc.blocks.filter((b) => b.t === 'fig').length;
+  doc.stats.pdfFigs = figs.length;
   emit({ type: 'stage', name: 'done' });
   return doc;
 }

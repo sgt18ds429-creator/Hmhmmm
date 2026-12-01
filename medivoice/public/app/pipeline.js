@@ -64,6 +64,13 @@ function fatalFromServer(res, provider) {
   return null;
 }
 
+// نماذج رفضت مستوى التفكير «minimal» (gemini-3.7/3.8-flash): تُحفظ بالجهاز، فلا يضيع طلب فاشل على كل تحويل
+const NO_MINIMAL = new Set((() => { try { return JSON.parse(localStorage.getItem('mv-no-minimal') || '[]'); } catch { return []; } })());
+function rememberNoMinimal(id) {
+  NO_MINIMAL.add(id);
+  try { localStorage.setItem('mv-no-minimal', JSON.stringify([...NO_MINIMAL].slice(-20))); } catch {}
+}
+
 let current = null; // آخر محرك اشتغل: تقرير نماذجه يرافق خطأ التوقف في السجل
 
 /** ملخص قصير لكل نموذج جُرّب: نجاح/429/5xx/غيره، وهل خرج (نفدت حصته) — للتشخيص */
@@ -296,7 +303,7 @@ export class Engine {
       if (json) generationConfig.responseMimeType = 'application/json';
       if (!m.plain && /^gemini-3/.test(m.id)) {
         let level = thinking || (isLite ? 'minimal' : 'low');
-        if (level === 'minimal' && m.noMinimal) level = 'low'; // نماذج لا تقبل «minimal»: أقرب مستوى سريع
+        if (level === 'minimal' && (m.noMinimal || NO_MINIMAL.has(m.id))) level = 'low'; // نماذج لا تقبل «minimal»: أقرب مستوى سريع
         generationConfig.thinkingConfig = { thinkingLevel: level };
       }
       const body = { contents: [{ role: 'user', parts }], generationConfig, safetySettings: SAFETY };
@@ -347,7 +354,7 @@ export class Engine {
       if (res.status === 403) { this.retire(m); continue; }
       if (res.status === 400 && /thinking/i.test(msg) && !m.plain) {
         // «MINIMAL is not supported»: نعيد بمستوى low (بدون إعداد التفكير يفكّر النموذج طويلاً ويبطئ)
-        if (/minimal/i.test(msg) && !m.noMinimal) m.noMinimal = true; else m.plain = true;
+        if (/minimal/i.test(msg) && !m.noMinimal) { m.noMinimal = true; rememberNoMinimal(m.id); } else m.plain = true;
         continue;
       }
       if (res.status === 404 || res.status === 400 && /not (found|supported)|no longer available/i.test(msg)) { this.retire(m); continue; }
@@ -1265,7 +1272,8 @@ export async function writeNotes(doc, engine, { emit = () => {}, checkpoint = nu
   // شرح ملف PDF: يُكتب بالعربية دائماً (الملف غالباً بالإنجليزية)، وصوره من doc.pdfFigs
   const pdf = meta.source === 'pdf';
   const lang = pdf ? 'ar' : langOf(paras.map((p) => p.text).join(' '));
-  const pdfFigs = pdf ? doc.pdfFigs || [] : null;
+  // قائمة صور الملف ممكن تكون وعداً (فحص الصور يشتغل بالتوازي مع تخطيط الأقسام): تُنتظر قبل كتابة الأقسام
+  let pdfFigs = pdf ? doc.pdfFigs || [] : null;
   const slides = mode === 'integrated' && doc.slides?.pages?.length ? doc.slides : null;
   const sig = textHash(paras.map((p) => p.text).join('\n') + `|${mode}|${slides ? slides.pages.length : 0}`);
 
@@ -1287,6 +1295,7 @@ export async function writeNotes(doc, engine, { emit = () => {}, checkpoint = nu
   if (plan.kind === 'other') { emit({ type: 'note', code: 'not_lecture' }); return false; }
   if (plan.title && !String(meta.title || '').trim()) meta.title = plan.title;
   if (slideFigsJob) slides.figs = await slideFigsJob;
+  if (pdfFigs && typeof pdfFigs.then === 'function') pdfFigs = (await pdfFigs.catch((e) => { if (isFatal(e)) throw e; return []; })) || [];
 
   const total = plan.sections.length;
   emit({ type: 'notes', stage: 'write', total, titles: plan.titles });
@@ -1417,6 +1426,11 @@ export async function complete(doc, engine, { io, emit = () => {}, review = fals
   // المراجعة النهائية مقابل التسجيل تعمل بالتوازي مع الترجمة والصور والقاموس (كانت قبلها، فتطيل الانتظار)
   const audit = review && isNotes(mode) ? safe(reviewNotes(doc, engine, { emit })) : Promise.resolve(null);
   const points = mode === 'notes' || mode === 'integrated' ? safe(keyPoints(engine, doc.meta, doc.blocks, lang)) : null;
+  // الخريطة الذهنية من البداية بالتوازي مع المراجعة والترجمة (كانت تبدأ بعدهما فتزيد دقيقة أو أكثر على الانتظار).
+  // من الشرح المكتوب نفسه؛ تصحيحات المراجعة صغيرة (كلمة أو رقم) ولا تغيّر أفكار الخريطة
+  const translatingEarly = isNotes(mode) && doc.meta.bilingual !== false;
+  const mapNeeds = [...new Set([lang === 'en' ? 'en' : 'ar', ...(translatingEarly ? ['ar', 'en'] : [])])];
+  const map = isNotes(mode) ? safe(mindMap(engine, doc.meta, doc.blocks.filter((b) => b.t !== 'slidereq'), mapNeeds)) : null;
   // الأسئلة بالإنجليزية دائماً (أسلوب الامتحانات)، تُكتب بالتوازي؛ وإذا صحّحت المراجعة الشرح تُكتب من جديد
   // من الشرح المصحَّح (حتى لا يخالف مفتاحُ الإجابات الملزمة)
   const mcq = mode === 'highyield' ? safe((async () => { emit({ type: 'stage', name: 'mcq' }); return mcqBlocks(engine, doc.meta, doc.blocks, 'en'); })()) : null;
@@ -1445,9 +1459,6 @@ export async function complete(doc, engine, { io, emit = () => {}, review = fals
   }
   // ملف العربية أسئلته بالعربي وملف الإنجليزية بالإنجليزي: نسخة عربية لكل سؤال (b.ar) بالتوازي مع إكمال الترجمة
   const arMcq = qs && (lang === 'ar' || translating) ? safe(mcqArabic(engine, qs)) : null;
-  // الخريطة الذهنية بآخر الملزمة (من الشرح النهائي بعد المراجعة)، بالتوازي أيضاً. إضافة: تتأخر الملزمة؟ تنترك
-  const needs = [...new Set([lang === 'en' ? 'en' : 'ar', ...(translating ? ['ar', 'en'] : [])])];
-  const map = isNotes(mode) && !engine.late(1.2) ? safe(mindMap(engine, doc.meta, body, needs)) : null;
   if (tr) await safe(finishAlt(doc, engine, tr, kp || [], body));
   else doc.alt = null;
   await arMcq;
