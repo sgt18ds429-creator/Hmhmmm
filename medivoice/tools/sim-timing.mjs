@@ -1,6 +1,6 @@
 // محاكاة زمن تحويل محاضرة طويلة بساعة افتراضية (ثوانٍ حقيقية قليلة): نماذج وهمية بأزمنة استجابة وحدود
 // بالدقيقة قريبة من الحقيقة، لقياس هل تجهز الملزمة خلال 8 دقائق في كل حالة.
-//   node tools/sim-timing.mjs [--min=60] [--scenario=strong|lite|overload|gemini-only] [--mode=notes|highyield]
+//   node tools/sim-timing.mjs [--min=60] [--scenario=strong|lite|overload|gemini-only|slowlisten] [--mode=notes|highyield]
 import { openAsBlob, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -136,7 +136,7 @@ const io = {
   async stt(req) {
     counts.stt++;
     const wait = limited(req.model, RPM.stt);
-    await vsleep(4000);
+    await vsleep(scenario === 'slowlisten' ? 150_000 : 4000); // slowlisten: نت ضعيف/ضغط وقت الاستماع فقط
     if (wait) { counts.r429++; return { ok: false, status: 429, retryAfter: wait, data: { error: { message: 'rate limit' } } }; }
     const words = [];
     for (let i = 0; i < 1100; i++) words.push({ word: AR[Math.floor(rand() * AR.length)], start: i * 0.43, end: i * 0.43 + 0.3 });
@@ -165,6 +165,7 @@ const io = {
     if (process.env.SIM_TRACE) console.log(`   ${((vt - t0) / 1000).toFixed(0)}s gemini ${model} ${k} ${system.slice(0, 40).replace(/\n/g, ' ')}`);
     if ((scenario === 'lite' || scenario === 'gemini-only') && t === 'strong') { await vsleep(500); counts.r429++; return perDay(); }
     if (scenario === 'overload' && t === 'strong' && rand() < 0.5) { await vsleep(8000); counts.r503++; return overloaded(); }
+    if (scenario === 'slowlisten' && (k === 'tx' || k === 'listen')) await vsleep(150_000);
     const wait = limited(model, RPM[t]);
     if (wait) { await vsleep(400); counts.r429++; return perMinute(wait); }
     await vsleep(((LAT[k] || LAT.other)[t] || 10) * 1000);
@@ -212,7 +213,7 @@ const doc = await drive(runLecture({ file: blob, meta, cfg: { chunkSec: 480, ove
 const total = (vt - t0) / 1000;
 if (args.includes('--json')) {
   const text = doc.blocks.map((b) => b.text || (b.items || []).join(' ')).join(' ');
-  console.log(JSON.stringify({ scenario, mode, minutes, totalSec: Math.round(total), sections: doc.stats.sections, fallback: doc.stats.fallback, alt: doc.alt?.blocks?.length || 0, partial: !!doc.alt?.partial, audit: !!doc.stats.audit, mcq: doc.blocks.filter((b) => b.t === 'mcq').length, figs: doc.blocks.filter((b) => b.t === 'fig').length, figStats: process.env.SIM_FIGS ? doc.stats.figures : undefined, dialect: /انتبهوا/.test(text), counts, byKind }));
+  console.log(JSON.stringify({ scenario, mode, minutes, totalSec: Math.round(total), listenSec: doc.stats.listenSec, sections: doc.stats.sections, fallback: doc.stats.fallback, alt: doc.alt?.blocks?.length || 0, partial: !!doc.alt?.partial, audit: !!doc.stats.audit, mcq: doc.blocks.filter((b) => b.t === 'mcq').length, figs: doc.blocks.filter((b) => b.t === 'fig').length, figStats: process.env.SIM_FIGS ? doc.stats.figures : undefined, dialect: /انتبهوا/.test(text), counts, byKind }));
   process.exit(0);
 }
 console.log(`${scenario} · ${mode} · ${minutes} min audio → ${(total / 60).toFixed(1)} min (${total.toFixed(0)}s virtual, ${((performance.now() - realStart) / 1000).toFixed(1)}s real)`);

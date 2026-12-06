@@ -25,3 +25,15 @@ for (const [min, scenario, mode] of [[60, 'strong', 'notes'], [60, 'lite', 'high
     assert.equal(r.dialect, false, 'أسطر العامية أُعيدت بالفصحى ضمن الوقت');
   });
 }
+
+// الاستماع طوّل (نت ضعيف أو Google مضغوط): الكتابة ما تنكتب «متأخرة». كانت تطلع بلا مراجعة وبلا صور وبالعامية
+test('استماع بطيء (14 دقيقة): الكتابة كاملة بوقتها، بالمراجعة والصور والفصحى', { skip: !ffmpeg && 'ffmpeg غير موجود' }, () => {
+  const r = sim('--min=60', '--scenario=slowlisten', '--mode=notes');
+  assert.ok(r.listenSec > 600, `${r.listenSec}s`);
+  assert.ok(r.totalSec - r.listenSec <= 480, `بعد الاستماع ${r.totalSec - r.listenSec}s`);
+  assert.equal(r.fallback, 0);
+  assert.equal(r.audit, true, 'المراجعة الأخيرة تمت');
+  assert.ok(r.figs > 0, 'الصور');
+  assert.equal(r.dialect, false, 'أسطر العامية أُعيدت بالفصحى');
+  assert.equal(r.partial, false);
+});

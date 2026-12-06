@@ -35,6 +35,8 @@ const OLD_ORIGINS = ['https://medivoice.nukhba-uni.workers.dev', 'https://medivo
 const PULL_COOKIE = 'mv_pull2'; // على الرئيسي: الروابط القديمة التي سُحب منها هذا المتصفح (تغيير الاسم يعيد السحب للكل مرة)
 const MOVE_CHUNK = 1024 * 1024; // قطعة نقل واحدة (حد SQLite للقيمة الواحدة 2 ميغا)
 const MOVE_MAX = 600 * 1024 * 1024; // أقصى حجم لنقلة واحدة
+const MOVE_NET_MAX = 6 * 1024 * 1024 * 1024; // نقلات لم تكتمل من شبكة واحدة خلال يوم (صف كامل على واي فاي واحد)
+const MOVE_ALL_MAX = 7 * 1024 * 1024 * 1024; // كل النقلات المفتوحة (مساحة Durable Object حدها 10 جيجا)
 const MOVE_TOKEN = /^[\w-]{20,80}$/;
 
 const DEFAULT_SETTINGS = {
@@ -354,7 +356,9 @@ export class MediVoiceStore extends DurableObject {
   async moveStart(deviceId, secret, ip, info = {}) {
     await this.#ensureAlarm();
     const key = `move:${ip || 'x'}`;
-    if (!this.#allow(key, HOUR, 30)) return { ok: false, status: 429, error: 'too_many' };
+    // شبكة واحدة لصف كامل (واي فاي الكلية، أو شبكة الموبايل اللي يتشارك عنوانها آلاف): 30 بالساعة كانت تسد النقل
+    // على طلاب حقيقيين، فيفتح الرابط الرئيسي بدون محاضراتهم ويطلب الكود من جديد. الحد للعبث الآلي فقط
+    if (!this.#allow(key, HOUR, 300)) return { ok: false, status: 429, error: 'too_many' };
     this.#hit(key);
     const token = randomToken(24);
     const c = deviceId ? this.#check(deviceId) : { ok: false };
@@ -380,6 +384,11 @@ export class MediVoiceStore extends DurableObject {
     if (!Number.isInteger(n) || n < 0 || n >= MOVE_MAX / MOVE_CHUNK || size < 1 || size > MOVE_CHUNK) return { ok: false, status: 400, error: 'bad_request' };
     const old = this.#row('SELECT LENGTH(data) AS s FROM move_parts WHERE token = ? AND n = ?', token, n)?.s || 0;
     if (m.size - old + size > MOVE_MAX) return { ok: false, status: 413, error: 'too_large' };
+    // سقف للنقلات المفتوحة من شبكة واحدة وللكل: رفع بلا تفعيل ما يكدر يملي مساحة الخادم فيوكف الموقع على الكل
+    const since = Date.now() - DAY;
+    const net = this.#row('SELECT COALESCE(SUM(size), 0) AS s FROM moves WHERE ip = ? AND created > ? AND done IS NULL', m.ip || '', since).s;
+    const all = this.#row('SELECT COALESCE(SUM(size), 0) AS s FROM moves WHERE created > ? AND done IS NULL', since).s;
+    if (net - old + size > MOVE_NET_MAX || all - old + size > MOVE_ALL_MAX) return { ok: false, status: 507, error: 'move_full' };
     this.sql.exec('INSERT OR REPLACE INTO move_parts (token, n, data) VALUES (?, ?, ?)', token, n, data);
     this.sql.exec('UPDATE moves SET size = ? WHERE token = ?', m.size - old + size, token);
     return { ok: true };

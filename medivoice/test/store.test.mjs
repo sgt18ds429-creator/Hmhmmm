@@ -393,6 +393,32 @@ test('النقل لرابط ثاني: رمز لمرة واحدة، يدخل بن
   assert.equal((await store.moveClaim(st3.token, null)).secret, null);
 });
 
+test('النقل من شبكة واحدة: صف كامل ينقل بدون ما ينسد، والرفع بلا حد ما يملي مساحة الخادم', async () => {
+  const { MediVoiceStore } = await loadModule();
+  const store = makeStore(MediVoiceStore);
+  // 60 طالب على نفس الواي فاي بنفس الساعة (كان الحد 30)
+  for (let i = 0; i < 60; i++) assert.equal((await store.moveStart(null, '', '5.5.5.5')).ok, true, `طالب ${i + 1}`);
+  const a = await store.moveStart(null, '', '6.6.6.6');
+  const b = await store.moveStart(null, '', '7.7.7.7');
+  const MB = new Uint8Array(1024 * 1024).fill(1).buffer;
+  assert.equal(store.movePut(a.token, 0, MB).ok, true);
+  // نقلات مفتوحة من نفس الشبكة وصلت السقف (60 × 110 ميغا): الرفع منها يُرفض، وشبكة ثانية تكمل عادي
+  store.sql.exec("UPDATE moves SET size = ? WHERE ip = '5.5.5.5'", 110 * 1024 ** 2);
+  const same = await store.moveStart(null, '', '5.5.5.5');
+  const r = store.movePut(same.token, 0, MB);
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 507);
+  assert.equal(store.movePut(b.token, 0, MB).ok, true);
+  // سقف الكل
+  store.sql.exec("UPDATE moves SET size = ? WHERE token = ?", 500 * 1024 ** 2, a.token);
+  for (let i = 0; i < 2; i++) { const x = await store.moveStart(null, '', `8.8.8.${i}`); store.sql.exec('UPDATE moves SET size = ? WHERE token = ?', 500 * 1024 ** 2, x.token); }
+  assert.equal(store.movePut(b.token, 1, MB).status, 507);
+  // نقلات وصلت ما تنحسب
+  store.sql.exec('UPDATE moves SET done = 1');
+  const c = await store.moveStart(null, '', '6.6.6.6');
+  assert.equal(store.movePut(c.token, 0, MB).ok, true);
+});
+
 test('تسجيل خروج الزبون: يرجع لصفحة الكود، ورجوعه على نفس الهاتف بلا ما يُحسب نقلاً، وهاتف ثاني ما ياخذ مكانه', async () => {
   const { MediVoiceStore } = await loadModule();
   const store = makeStore(MediVoiceStore);

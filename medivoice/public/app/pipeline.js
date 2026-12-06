@@ -96,6 +96,7 @@ export class Engine {
     // ساعة العمل الفعلي: بدون الوقت الذي قضاه الطالب خارج الموقع (الهاتف يوقف الصفحة حينها)
     this.now = () => (typeof io.activeNow === 'function' ? io.activeNow() : Date.now());
     this.t0 = this.now();
+    this.startedAt = this.t0; // بداية التحويل (t0 ممكن يتجدد لمرحلة الكتابة)
     this.budgetMs = 9 * 60_000;
     this.stt = new Lanes(caps.groq ? caps.sttModels : []);
     this.llm = new Lanes(caps.groq ? caps.groqModels : []);
@@ -872,13 +873,17 @@ export async function runLecture({ file, meta, cfg, caps, io, emit = () => {}, s
       engines: done.reduce((acc, p) => { acc[p.engine] = (acc[p.engine] || 0) + 1; return acc; }, {}),
       review: done.filter((p) => p.review).map((p) => ({ start: p.start, end: p.end })),
       savedUploadMB: Math.round(compressedBytes / 1e5) / 10,
-      listenSec: Math.round((engine.now() - engine.t0) / 1000),
+      listenSec: Math.round((engine.now() - engine.startedAt) / 1000),
     },
     source: { name: file.name || '', size: file.size },
   };
   if (!blocks.length) throw new PipelineError('empty', 'no speech found');
 
   if (slides) doc.slides = slides;
+  // الكتابة ما تدفع ثمن استماع طوّل (Google مضغوط أو نت ضعيف): إذا ما بقى من الوقت المسموح ما يكفي الكتابة
+  // والمراجعة، تبدأ بوقت كامل إلها. بدونه كانت تنكتب «متأخرة»: بلا إعادة للأقسام القصيرة وبلا مراجعة وبلا صور
+  const writeMs = WRITE_MS + Math.max(0, info.duration - 5400) * (4 * 60_000 / 3600);
+  if (engine.remaining() < writeMs) { engine.t0 = engine.now(); engine.budgetMs = writeMs; }
   let written = false;
   if (isNotes(meta.mode)) {
     written = await writeNotes(doc, engine, { emit, checkpoint });
@@ -925,6 +930,8 @@ export async function rewriteLecture({ doc, caps, io, emit = () => {}, signal, c
 // حجم القسم الواحد بكلمات التفريغ، وحد الكتابة بالرموز: Gemini يسع أقساماً طويلة، وحدود Groq المجانية أضيق
 const LIMIT = { gemini: { words: 1500, tokens: 16000 }, groq: { words: 520, tokens: 4000 } };
 const BUDGET_MS = 7.5 * 60_000;
+// وقت الكتابة والمراجعة والصور بعد الاستماع، إذا الاستماع أكل الوقت المسموح (مثل إعادة الكتابة بدون استماع)
+const WRITE_MS = 6 * 60_000;
 const limitFor = (engine, mode) => (engine.hasGemini ? (mode === 'highyield' ? { words: 2400, tokens: 12000 } : LIMIT.gemini) : LIMIT.groq);
 const isFatal = (e) => e instanceof PipelineError && FATAL.includes(e.code);
 
@@ -1478,7 +1485,7 @@ export async function complete(doc, engine, { io, emit = () => {}, review = fals
   emit({ type: 'stage', name: 'gate' });
   doc.stats.gate = qualityGate(doc);
   doc.stats.models = engine.modelStats;
-  doc.stats.elapsedSec = Math.round((engine.now() - engine.t0) / 1000);
+  doc.stats.elapsedSec = Math.round((engine.now() - engine.startedAt) / 1000);
   return doc;
 }
 

@@ -4,7 +4,23 @@ import { h, icon, clear, sheet, confirm, fmtHM, fmtSize, countOf, svgEl } from '
 // المحرك (الاستماع والكتابة وقاطع الصوت) ثقيل ولا يلزم إلا عند بدء تحويل: يُحمَّل عند الحاجة حتى تفتح
 // الشاشة الرئيسية أسرع، ويُجلب مسبقاً في الخلفية بعد فتحها
 let engineJob = null;
-export const loadEngine = () => (engineJob ??= Promise.all([import('./pipeline.js'), import('./chunker.js')]).then(([p, c]) => ({ ...p, ...c })));
+// نت ضعيف: تحميل المحرك يفشل أحياناً. الفشل ما ينحفظ (كان يبقى فاشلاً لحد تحديث الصفحة، فكل محاولة تفشل)،
+// ويُعاد مرتين برابط جديد (المتصفح يحفظ فشل الرابط نفسه)
+async function importEngine() {
+  const v = new URL(import.meta.url).searchParams.get('v') || '';
+  for (let i = 0; ; i++) {
+    try {
+      const [p, c] = i === 0
+        ? await Promise.all([import('./pipeline.js'), import('./chunker.js')])
+        : await Promise.all([import(`/app/pipeline.js?v=${v}&r=${i}`), import(`/app/chunker.js?v=${v}&r=${i}`)]);
+      return { ...p, ...c };
+    } catch (e) {
+      if (i >= 2) throw e;
+      await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+    }
+  }
+}
+export const loadEngine = () => (engineJob ??= importEngine().catch((e) => { engineJob = null; throw e; }));
 const isPipelineError = (e) => !!e && e instanceof Error && typeof e.code === 'string' && e.name === 'PipelineError';
 import { parseMarkup, splitInline, fmtTime, isNotes } from './text.js';
 import { fmtDuration } from './pdf.js';
