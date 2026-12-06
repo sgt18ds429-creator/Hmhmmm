@@ -5,3 +5,4 @@ node_modules/
 
 # لقطات اختبار لوحة التحكم (test/admin.e2e.mjs بلا مجلد لقطات)
 /a[0-9]-*.png
+/doc-pdf.json
