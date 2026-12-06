@@ -441,8 +441,8 @@ function runScreen(ctx, el, { title, stages: stageNames, weights, retry, auto = 
     } else if (e.type === 'note') {
       if (e.code === 'not_lecture') ctx.toast('هذا التسجيل ما بيه شرح علمي، فخليته نصاً مفرّغاً.');
       else if (e.code === 'notes_failed') ctx.toast('ما كدرت أكتب الشرح هسه، فبقت الملزمة نصاً مفرّغاً. تقدر تحوّلها لشرح بعدين من خيارات الملزمة.', 'err');
-      else if (e.code === 'translate_failed') ctx.toast('ما كدرت أكتب النسخة الثانية (الترجمة) هسه لأن المحرك مضغوط. الملزمة جاهزة بلغتها، وتقدر تعيد كتابتها بعدين.', 'err');
-      else if (e.code === 'translate_partial') ctx.toast('أجزاء قليلة من النسخة الثانية بقت بلغتها الأصلية لأن ترجمتها ما اكتملت، ومعلَّمة بملاحظة.');
+      else if (e.code === 'translate_failed') ctx.toast('الملزمة جاهزة. النسخة الثانية (الترجمة) تكمل وحدها بالخلفية وإنت تقرا، وتظهر بزر اللغة.');
+      else if (e.code === 'translate_partial') ctx.toast('الملزمة جاهزة. أجزاء قليلة من النسخة الثانية تكمل ترجمتها وحدها بالخلفية.');
       else if (e.code === 'figures_partial') ctx.toast('انقطع الاتصال أثناء فحص بعض الصور، فالملزمة كاملة بصور أقل.');
       else if (e.code === 'key_groq_dead') ctx.toast('المفتاح الثاني ما عاد يشتغل، فكمّلت بالمفتاح الأول. اربطه من جديد من «حسابي».', 'err');
       else if (e.code === 'gemini_restricted_dead') ctx.toast('Google قفل الحصة المجانية لمفتاحك الأول، فكمّلت بالمفتاح الثاني (أبطأ شوية). سوّ مفتاح من حساب Google ثاني وأضفه من «حسابي».', 'err');

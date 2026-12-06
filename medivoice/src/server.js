@@ -698,6 +698,9 @@ export class MediVoiceStore extends DurableObject {
     return { ok: true };
   }
 
+  /** المدير مسجّل دخوله؟ (لفحص الاتصال الطويل من لوحة التحكم) */
+  async adminOk(token) { return !!(await this.#admin(token)); }
+
   async adminOverview(token) {
     if (!(await this.#admin(token))) return { ok: false, status: 401, error: 'unauthorized' };
     const now = Date.now();
@@ -1048,6 +1051,9 @@ function relay(upstream, extra = {}) {
   }
   return new Response(upstream.body, { status: upstream.status, headers });
 }
+
+// رد Gemini المغلّف (src/keepalive.js، يُضمَّن عند البناء)
+/*__KEEPALIVE__*/
 
 // مصادر الصور المفتوحة المسموح جلبها عبر الخادم (عندما يُمنع الجلب المباشر من المتصفح)
 const FETCH_ALLOW = [
@@ -1408,6 +1414,12 @@ async function handleApi(request, env, ctx, url) {
       return json({ ok: true }, 200, { 'set-cookie': setCookie(ADMIN_COOKIE, '', { maxAge: 0, sameSite: 'Strict' }) });
     }
     if (path === '/api/admin/overview' && method === 'GET') return reply(await db.adminOverview(token));
+    // فحص أن الطلب الطويل (أطول من 100 ثانية) يعبر حافة Cloudflare بالرد المغلّف بدون 524
+    if (path === '/api/admin/keepalive' && method === 'GET') {
+      if (!(await db.adminOk(token))) return json({ error: 'unauthorized' }, 401);
+      const s = Math.min(Math.max(Number(url.searchParams.get('s')) || 0, 0), 200);
+      return keepAlive(ctx, new Promise((r) => setTimeout(() => r(json({ ok: true, waited: s })), s * 1000)));
+    }
     if (path === '/api/admin/diag' && method === 'GET') return reply(await db.adminDiag(token, Object.fromEntries(url.searchParams)));
     // فحص مفاتيح طالب واحد: كل مفتاح يُجرَّب من الخادم (Gemini: هل قفلت Google حصته المجانية؟ Groq: هل المفتاح صالح؟)
     const ck = path.match(/^\/api\/admin\/codes\/([\w-]{8,14})\/check-keys$/);
@@ -1575,7 +1587,12 @@ async function handleApi(request, env, ctx, url) {
     const auth = await authorizeCached(db, id, { kind: 'gemini', sec, req });
     if (!auth.ok) return json(auth, auth.status);
     if (!auth.geminiKeys?.length) { if (sec > 0 && req) ctx.waitUntil(db.release(req)); return json({ error: 'no_key', provider: 'gemini' }, 412); }
-    const up = await geminiWithKeys(auth.geminiKeys, model, await request.arrayBuffer(), learn(ctx, db, auth.code));
+    const body = await request.arrayBuffer();
+    const job = geminiWithKeys(auth.geminiKeys, model, body, learn(ctx, db, auth.code));
+    // الطلبات الطويلة (كتابة قسم، تفريغ مقطع) قد تتجاوز 100 ثانية قبل ما يرد Google، فتقطعها حافة Cloudflare
+    // بخطأ 524 ويضيع الطلب. المتصفح الجديد يطلب ردّاً مغلّفاً: نرد فوراً ونرسل مسافة كل 15 ثانية حتى يجهز الرد
+    if (request.headers.get('x-mv-wrap') === '1') return keepAlive(ctx, job, (up) => settle(auth, up));
+    const up = await job;
     settle(auth, up);
     return relay(up);
   }

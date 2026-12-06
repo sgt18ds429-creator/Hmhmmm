@@ -37,6 +37,9 @@ function editable(el) {
   return el;
 }
 
+// النسخة الثانية (الترجمة) انضافت بهذا التاريخ: ملازم قبله ما تنترجم بالخلفية (ما انطلبت وقتها)
+const ALT_SINCE = Date.UTC(2026, 9, 15);
+
 export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
   // mem: ملزمة جديدة تعذّر حفظها على الجهاز (مساحة ممتلئة): تُعرض من الذاكرة حتى تُنزَّل ولا تضيع
   let readFailed = false;
@@ -120,26 +123,32 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
   // النسخة الثانية (الترجمة): عرض بلغة واحدة في كل مرة، والـ PDF يحوي اللغتين
   const hasAlt = !!doc.alt?.blocks?.length;
   let view = 'main';
+  let badges = null, langSeg = null;
   const langName = (l) => (l === 'en' ? 'English' : 'العربية');
   const mainLang = doc.lang || 'ar';
   if (notes) {
     const a = doc.stats.audit;
-    paper.append(h('div', { class: 'doc-badges' },
+    badges = h('div', { class: 'doc-badges' },
       h('span', { class: 'badge mode ltr' }, MODE_LABEL[doc.meta.mode] || 'Notes'),
       pdfMode ? h('span', { class: 'badge' }, icon('book'), `شرح ملف PDF · ${doc.stats.pages || ''} صفحة`) : null,
       a ? h('span', { class: 'badge ok', title: a.verdict || '' }, icon('check'), a.fixes || a.added ? `روجعت: ${[a.fixes ? countOf(a.fixes, ['تصحيح', 'تصحيحان', 'تصحيحات', 'تصحيحاً']) : '', a.added ? countOf(a.added, ['إضافة', 'إضافتان', 'إضافات', 'إضافة']) : ''].filter(Boolean).join('، ')}` : pdfMode ? 'روجعت مقابل الملف' : 'روجعت مقابل التسجيل') : null,
       doc.slides?.pages?.length ? h('span', { class: 'badge' }, icon('book'), `${doc.slides.pages.length} سلايد`) : null,
-      hasAlt ? h('span', { class: 'badge' }, icon('text'), 'عربي + English') : null,
-      doc.stats.gate && !doc.stats.gate.onOpen ? h('span', { class: 'badge ok', title: 'فحص آلي لكل الصفحات قبل التسليم: تكرار، فقرات مكررة، كتل فارغة' }, icon('check'), 'فُحصت كل الصفحات') : null));
-    if (hasAlt) {
-      const seg = h('div', { class: 'seg lang-seg', role: 'group' });
-      const paintSeg = () => [...seg.children].forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === view)));
-      for (const [v, label] of [['main', langName(mainLang)], ['alt', langName(doc.alt.lang)]]) {
-        seg.append(h('button', { type: 'button', dataset: { v }, onclick: () => { if (view === v) return; view = v; paintSeg(); renderAll(); titleEl.textContent = stripMarkup(view === 'alt' && doc.alt.title ? doc.alt.title : doc.meta.title || ''); } }, label));
-      }
-      paintSeg();
-      paper.append(seg);
+      hasAlt ? h('span', { class: 'badge alt-badge' }, icon('text'), 'عربي + English') : null,
+      doc.stats.gate && !doc.stats.gate.onOpen ? h('span', { class: 'badge ok', title: 'فحص آلي لكل الصفحات قبل التسليم: تكرار، فقرات مكررة، كتل فارغة' }, icon('check'), 'فُحصت كل الصفحات') : null);
+    paper.append(badges);
+    if (hasAlt) mountLangSeg();
+  }
+  /** زر اللغتين (يُضاف أيضاً إذا كملت النسخة الثانية بالخلفية والملزمة مفتوحة) */
+  function mountLangSeg() {
+    if (langSeg || !badges) return;
+    const seg = langSeg = h('div', { class: 'seg lang-seg', role: 'group' });
+    const paintSeg = () => [...seg.children].forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === view)));
+    for (const [v, label] of [['main', langName(mainLang)], ['alt', langName(doc.alt.lang)]]) {
+      seg.append(h('button', { type: 'button', dataset: { v }, onclick: () => { if (view === v) return; view = v; paintSeg(); renderAll(); titleEl.textContent = stripMarkup(view === 'alt' && doc.alt.title ? doc.alt.title : doc.meta.title || ''); } }, label));
     }
+    paintSeg();
+    badges.after(seg);
+    if (!badges.querySelector('.alt-badge')) badges.append(h('span', { class: 'badge alt-badge' }, icon('text'), 'عربي + English'));
   }
   // أجزاء بقيت نصاً مفرّغاً (doc.stats.fallback) أو بلا Gemini: لا ملاحظة تشبه الخطأ للمستخدم (تبقى في التشخيص)
   if (!notes && doc.blocks.length) {
@@ -322,7 +331,9 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
   const untranslated = () => doc.blocks.filter((b) => b.t === 'mcq' && !b.ar);
   const wantAr = doc.meta?.mode === 'highyield' && untranslated().length && pdfLangs(doc).includes('ar');
   const wantMap = isNotes(doc.meta?.mode) && !doc.mindmap && (doc.meta.mmTries || 0) < 2;
-  if ((wantAr || wantMap) && !mem) {
+  //  - النسخة الثانية (الترجمة) إذا ما كملت وقت التحويل لأن المحرك كان مضغوطاً: تكمل هنا بدون ما يسوي الطالب شي
+  const wantAlt = notes && !pdfMode && doc.meta.bilingual !== false && (!doc.alt?.blocks?.length || doc.alt.partial) && (doc.meta.altTries || 0) < 3 && (doc.createdAt || 0) > ALT_SINCE;
+  if ((wantAr || wantMap || wantAlt) && !mem) {
     (async () => {
       const [caps, m] = await Promise.all([ctx.caps || ctx.loadCaps(), loadEngine()]);
       if (!caps?.gemini && !caps?.groq) return;
@@ -333,6 +344,17 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
           save();
           if (el.isConnected && viewLang() !== 'en') renderAll();
           if (el.isConnected) ctx.toast('صارت أسئلة الاختيار بالعربي بالنسخة العربية.', 'ok');
+        }
+      }
+      if (wantAlt) {
+        const had = !!doc.alt?.blocks?.length;
+        const ok = await m.repairAlt(doc, engine).catch((e) => { console.error('alt repair', e); return false; });
+        if (!ok || doc.alt?.partial) doc.meta.altTries = (doc.meta.altTries || 0) + 1;
+        save();
+        if (ok && el.isConnected) {
+          if (!had) mountLangSeg();
+          else if (view === 'alt') renderAll();
+          ctx.toast(doc.alt?.partial ? 'كملت أجزاء من النسخة الثانية، والباقي يكمل بالفتحة الجاية.' : `صارت النسخة ${doc.alt.lang === 'en' ? 'الإنجليزية' : 'العربية'} جاهزة، تلقاها بزر اللغة فوق.`, 'ok');
         }
       }
       if (wantMap) {

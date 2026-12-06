@@ -1,7 +1,7 @@
 // اختبارات الشرح المفصل والصور: النماذج والمصادر كلها وهمية، فلا يحتاج الاختبار مفاتيح ولا إنترنت.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Engine, writeNotes, enrich, complete, normalizePlan, rewriteLecture, sameContent, pickFigures, PipelineError, qualityGate, refineChunk } from '../public/app/pipeline.js';
+import { Engine, writeNotes, enrich, complete, repairAlt, normalizePlan, rewriteLecture, sameContent, pickFigures, PipelineError, qualityGate, refineChunk } from '../public/app/pipeline.js';
 import { parseMarkup, blockText, countWords, uid, blocksToMarkup, bracketTerms, trimHeading, dialectLines } from '../public/app/text.js';
 import { notesSectionPrompt } from '../public/app/prompts.js';
 import { buildPdfHtml } from '../public/app/pdf.js';
@@ -968,6 +968,54 @@ test('الترجمة لا تسقط بصمت: الجزء الذي تعذّرت ت
   assert.ok(doc.alt.blocks.some((b) => b.t === 'note' && /could not be translated/.test(b.text)));
   assert.ok(doc.alt.blocks.some((b) => /^EN /.test(blockText(b))), 'الأجزاء الأخرى مترجمة');
   assert.ok(notes.includes('translate_partial'));
+});
+
+test('ترجمة ناقصة أو مفقودة تكمل بالخلفية عند فتح الملزمة (repairAlt)', async () => {
+  const { io } = makeIO();
+  const orig = io.gemini;
+  let block = true;
+  io.gemini = async (model, body) => {
+    const system = body.systemInstruction?.parts?.[0]?.text || '';
+    const user = body.contents[0].parts.map((p) => p.text || '').join('\n');
+    if (block && (system.includes('medical translator') || system.includes('مترجم طبي')) && user.includes('الانصباب')) return { ok: false, status: 400, data: { error: { message: 'bad' } } };
+    return orig(model, body);
+  };
+  const doc = transcriptDoc({ mode: 'notes' });
+  const engine = new Engine(io, CAPS);
+  assert.equal(await writeNotes(doc, engine), true);
+  await complete(doc, engine, { io });
+  assert.equal(doc.alt.partial, true);
+  const figsBefore = doc.alt.blocks.filter((b) => b.t === 'fig').length;
+  block = false;
+  // ناقصة: الجزء اللي بقى بلغته فقط ينترجم، والملاحظة تنشال، والصور تبقى
+  assert.equal(await repairAlt(doc, new Engine(io, CAPS)), true);
+  assert.equal(doc.alt.partial, false);
+  assert.ok(!doc.alt.blocks.some((b) => b.t === 'note' && b.sys));
+  assert.ok(!doc.alt.blocks.some((b) => b.untranslated));
+  assert.ok(doc.alt.blocks.some((b) => /^EN .*الانصباب/.test(blockText(b))), 'الجزء الناقص صار مترجم');
+  assert.equal(doc.alt.blocks.filter((b) => b.t === 'fig').length, figsBefore);
+  // مفقودة كلها: تنترجم من المتن، وأهم النقاط بآخرها، بلا تكرار للمتن
+  const words = doc.alt.blocks.length;
+  doc.alt = null;
+  assert.equal(await repairAlt(doc, new Engine(io, CAPS)), true);
+  assert.equal(doc.alt.lang, 'en');
+  assert.equal(doc.alt.partial, false);
+  const heads = doc.alt.blocks.filter((b) => b.t === 'h' && b.level === 2).map((b) => b.text);
+  assert.equal(heads.at(-1), 'Key points for review');
+  assert.equal(heads.filter((t) => t === 'Key points for review').length, 1);
+  assert.ok(Math.abs(doc.alt.blocks.length - words) <= 2, 'نفس حجم الترجمة الأصلية تقريباً');
+});
+
+test('التأخر وحده ما يلغي الترجمة (التفريغ الطويل كان يخلي الملزمة بلا نسخة ثانية)', async () => {
+  const { io } = makeIO();
+  const doc = transcriptDoc({ mode: 'notes' });
+  const engine = new Engine(io, CAPS);
+  assert.equal(await writeNotes(doc, engine), true);
+  engine.t0 -= engine.budgetMs * 3; // تجاوز الوقت المسموح بكثير
+  const notes = [];
+  await complete(doc, engine, { io, emit: (e) => { if (e.type === 'note') notes.push(e.code); } });
+  assert.ok(doc.alt?.blocks?.length, 'النسخة الثانية موجودة');
+  assert.ok(!notes.includes('translate_failed'));
 });
 
 test('ضغط متواصل (503) على النماذج الدقيقة: ينزل للنموذج الخفيف بدل الاستسلام', async () => {

@@ -63,6 +63,12 @@ async function wrap(promise, tm = null) {
     const text = await res.text();
     let data = null;
     try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 300) }; }
+    // رد Gemini المغلّف (الخادم يبقي الاتصال حياً بمسافات حتى يجهز): الحالة والجسم الحقيقيان بداخله
+    if (res.ok && data?.__mv === 1) {
+      const st = Number(data.status) || 0;
+      return { ok: st >= 200 && st < 300, status: st, data: data.body ?? null, retryAfter: data.retryAfter ?? data.body?.retry_after ?? null };
+    }
+    if (res.headers.get('x-mv-wrapped')) return { ok: false, status: 0, data: null, retryAfter: null }; // انقطع قبل ما يوصل الغلاف: كانقطاع شبكة (يُعاد)
     const ra = parseFloat(res.headers.get('retry-after'));
     return { ok: res.ok, status: res.status, data, retryAfter: Number.isFinite(ra) ? ra : (data?.retry_after ?? null) };
   } catch (e) {
@@ -189,7 +195,7 @@ export function makeIO() {
     },
     gemini(model, body, { sec = 0, signal } = {}) {
       // كتابة قسم طويل قد تأخذ دقيقتين أو ثلاثاً؛ المهلة تمنع التعليق فقط إذا توقف الاتصال
-      return call(`/api/gemini?model=${encodeURIComponent(model)}&sec=${Math.round(sec)}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json', 'x-mv-req': reqId() }, body: JSON.stringify(body), credentials: 'same-origin', signal }, 420_000);
+      return call(`/api/gemini?model=${encodeURIComponent(model)}&sec=${Math.round(sec)}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json', 'x-mv-req': reqId(), 'x-mv-wrap': '1' }, body: JSON.stringify(body), credentials: 'same-origin', signal }, 420_000);
     },
     net: {
       async json(url, { proxy = false } = {}) {

@@ -2009,9 +2009,10 @@ export async function translateBlocks(doc, engine, { emit = () => {} }) {
   const all = groups.flat();
   let done = 0, streak = 0, tripped = false;
   const run = (strong) => async (g) => {
-    // المحرك مضغوط بلا انقطاع (3 أجزاء متتالية فشلت) أو تجاوزنا ضعف الوقت المسموح: لا نبدأ أجزاء جديدة،
+    // المحرك مضغوط بلا انقطاع (3 أجزاء متتالية فشلت): لا نبدأ أجزاء جديدة،
     // فتبقى بلغتها مع تنبيه بدل أن تنتظر الملزمة كلها ساعة
-    if (tripped || engine.late(1.25)) return;
+    // (التأخر وحده ما يوقفها: كانت تنترك كلها إذا طوّل التفريغ، والطالب يستلم ملزمة بلا ترجمة)
+    if (tripped) return;
     try {
       g.out = await translateGroup(engine, g.src, { to, meta: doc.meta, strong });
     } catch (e) {
@@ -2144,6 +2145,51 @@ export async function finishAlt(doc, engine, tr, kp, body) {
   }
   doc.alt = { lang: to, title, blocks, partial };
   doc.stats.alt = { lang: to, sections: sections.length, groups: total, translated, words: blocks.reduce((n, b) => n + countWords(blockText(b)), 0) };
+}
+
+const KP_HEAD = new Set(['Key points for review', 'أهم النقاط للمراجعة']);
+const MCQ_HEADS = new Set(['أسئلة اختيار من متعدد للمراجعة', 'Self-assessment MCQs']);
+
+/**
+ * ملزمة انحفظت بلا نسخة ثانية أو بنسخة ناقصة (المحرك كان مضغوطاً وقتها): تكمل بالخلفية عند فتحها.
+ * الناقصة: تُترجم الأجزاء اللي بقت بلغتها فقط وتنشال ملاحظتها. المفقودة كلها: تُترجم الملزمة من جديد.
+ * يرجع true إذا تغيّرت الملزمة (تنحفظ).
+ */
+export async function repairAlt(doc, engine) {
+  const alt = doc.alt?.blocks;
+  if (alt?.length) {
+    let changed = false;
+    for (let i = 0; i < alt.length; i++) {
+      if (!(alt[i].t === 'note' && alt[i].sys)) continue;
+      let s = i, e = i + 1;
+      if (s > 0 && alt[s - 1].untranslated) s--; // عنوان الجزء قبل الملاحظة
+      while (e < alt.length && alt[e].untranslated) e++;
+      const src = alt.slice(s, e).filter((b) => b !== alt[i]).map(({ untranslated, ...b }) => b);
+      if (!src.length) continue;
+      const out = await translateSection(engine, src, { to: doc.alt.lang, meta: doc.meta }).catch((err) => { if (isFatal(err)) throw err; return null; });
+      if (!out?.length) continue;
+      alt.splice(s, e - s, ...out);
+      i = s + out.length - 1;
+      changed = true;
+    }
+    const left = alt.some((b) => b.t === 'note' && b.sys);
+    if (doc.alt.partial !== left) { doc.alt.partial = left; changed = true; }
+    return changed;
+  }
+  // النسخة الثانية كلها: متن الشرح بصوره (بلا أهم النقاط وأسئلة الاختيار)، والنقاط تُترجم وحدها
+  const blocks = doc.blocks;
+  const kp = [], body = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b.t === 'mcq' || (b.t === 'h' && MCQ_HEADS.has(b.text))) continue;
+    if (b.t === 'h' && KP_HEAD.has(b.text)) { kp.push(b); while (blocks[i + 1]?.box) kp.push(blocks[++i]); continue; }
+    body.push(b);
+  }
+  const tr = await translateBlocks({ ...doc, blocks: body }, engine, {});
+  if (!tr) return false;
+  doc.stats ||= {};
+  await finishAlt(doc, engine, tr, kp, body);
+  return !!doc.alt?.blocks?.length;
 }
 
 // ───────────── المراجعة النهائية ─────────────
