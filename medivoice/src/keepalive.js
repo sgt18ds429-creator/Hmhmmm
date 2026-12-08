@@ -26,3 +26,48 @@ export function keepAlive(ctx, job, done = () => {}, beatMs = 15_000) {
   ctx.waitUntil(work);
   return new Response(readable, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-mv-wrapped': '1' } });
 }
+
+/**
+ * رد Gemini المتدفق (streamGenerateContent?alt=sse) ← نفس رد generateContent العادي.
+ * الطلب العادي ما يرجع أي شي لحد ما يخلص الجواب كله، والطلب الطويل (أكثر من 100 ثانية) كانت تقطعه
+ * Cloudflare بين خادمنا وGoogle بخطأ 524. المتدفق يبدأ يرجع فوراً، فما ينقطع، ونجمعه هنا قطعة قطعة.
+ */
+export async function sseToJson(up) {
+  const text = await up.text();
+  const out = {};
+  const parts = [];
+  let cand = null, seen = 0;
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    let o;
+    try { o = JSON.parse(line.slice(5)); } catch { continue; }
+    seen++;
+    if (o.error) {
+      const code = Number(o.error.code) || 503;
+      return new Response(JSON.stringify({ error: o.error }), { status: code >= 400 && code < 600 ? code : 503, headers: { 'content-type': 'application/json' } });
+    }
+    if (o.promptFeedback) out.promptFeedback = o.promptFeedback;
+    if (o.usageMetadata) out.usageMetadata = o.usageMetadata;
+    if (o.modelVersion) out.modelVersion = o.modelVersion;
+    const c = o.candidates?.[0];
+    if (!c) continue;
+    cand ||= {};
+    for (const p of c.content?.parts || []) {
+      const last = parts[parts.length - 1];
+      // نص يكمّل اللي قبله (نفس النوع: تفكير أو جواب) يُلصق به؛ غيره (صورة، توقيع تفكير) قطعة مستقلة
+      if (typeof p.text === 'string' && last && typeof last.text === 'string' && !!last.thought === !!p.thought && !last.thoughtSignature && Object.keys(p).every((k) => k === 'text' || k === 'thought' || k === 'thoughtSignature')) {
+        last.text += p.text;
+        if (p.thoughtSignature) last.thoughtSignature = p.thoughtSignature;
+      } else parts.push({ ...p });
+    }
+    if (c.content?.role) cand.role = c.content.role;
+    for (const k of ['finishReason', 'finishMessage', 'safetyRatings', 'citationMetadata', 'groundingMetadata']) if (c[k] !== undefined) cand[k] = c[k];
+  }
+  // ما وصل ولا حدث (انقطع التدفق أو صيغة غير متوقعة): خطأ مؤقت يعيده المتصفح، لا رد فارغ يُحسب «جواب»
+  if (!seen) return new Response(JSON.stringify({ error: { code: 502, message: 'empty stream' } }), { status: 502, headers: { 'content-type': 'application/json' } });
+  if (cand) {
+    const { role = 'model', ...rest } = cand;
+    out.candidates = [{ content: { role, parts }, ...rest, index: 0 }];
+  }
+  return new Response(JSON.stringify(out), { status: 200, headers: { 'content-type': 'application/json' } });
+}

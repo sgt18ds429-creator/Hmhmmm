@@ -2,7 +2,7 @@
 // والمتصفح يفك الغلاف فيرجع نفس الحالة والجسم كأن الرد جاء مباشرة.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { keepAlive } from '../src/keepalive.js';
+import { keepAlive, sseToJson } from '../src/keepalive.js';
 import { makeIO } from '../public/app/api.js';
 
 const ctx = () => { const jobs = []; return { jobs, waitUntil: (p) => jobs.push(p) }; };
@@ -54,4 +54,24 @@ test('المتصفح: يفك الغلاف، ويعامل الرد المقطوع
   } finally {
     globalThis.fetch = orig;
   }
+});
+
+test('رد Google المتدفق يتجمع لنفس الرد العادي (النص، التفكير منفصل، سبب التوقف، العدّاد)', async () => {
+  const ev = (o) => `data: ${JSON.stringify(o)}\r\n\r\n`;
+  const body = ev({ candidates: [{ content: { role: 'model', parts: [{ text: 'تفكير ', thought: true }] } }] })
+    + ev({ candidates: [{ content: { role: 'model', parts: [{ text: '## عنوان\n' }] } }] })
+    + ev({ candidates: [{ content: { role: 'model', parts: [{ text: 'فقرة [[term]]' }] } }] })
+    + ev({ candidates: [{ content: { role: 'model', parts: [{ text: ' تكملة' }] }, finishReason: 'MAX_TOKENS' }], usageMetadata: { totalTokenCount: 9 }, modelVersion: 'm' });
+  const r = await sseToJson(new Response(body));
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), {
+    candidates: [{ content: { role: 'model', parts: [{ text: 'تفكير ', thought: true }, { text: '## عنوان\nفقرة [[term]] تكملة' }] }, finishReason: 'MAX_TOKENS', index: 0 }],
+    usageMetadata: { totalTokenCount: 9 }, modelVersion: 'm',
+  });
+  // خطأ وسط التدفق: يرجع بحالته
+  const bad = await sseToJson(new Response(ev({ candidates: [{ content: { parts: [{ text: 'x' }] } }] }) + ev({ error: { code: 503, message: 'overloaded' } })));
+  assert.equal(bad.status, 503);
+  // طلب محجوب: بلا candidates مثل الرد العادي
+  const blocked = await (await sseToJson(new Response(ev({ promptFeedback: { blockReason: 'SAFETY' } })))).json();
+  assert.deepEqual(blocked, { promptFeedback: { blockReason: 'SAFETY' } });
 });

@@ -1,6 +1,8 @@
 // slides.js — قراءة ملف PDF المحاضرة في المتصفح (pdf.js): نص كل صفحة، وصورة مصغّرة لفحص الأشكال بالنظر،
 // وصورة كبيرة تُقصّ منها الأشكال التي تُوضع في الملزمة. كل شيء يبقى على جهاز المستخدم.
 
+import { fixArabicText } from './arfix.js';
+
 const BIG = 1400;   // عرض الصورة الكبيرة (للقص)
 const SMALL = 640;  // عرض المصغّرة (للفحص بالنظر)
 
@@ -19,19 +21,39 @@ async function pdfjs(build) {
 }
 
 function pageText(content) {
-  // نجمع الأسطر حسب موضعها العمودي حتى يبقى ترتيب السلايد مفهوماً
+  // نجمع الأسطر حسب موضعها العمودي حتى يبقى ترتيب السلايد مفهوماً. داخل السطر تُرتّب القطع حسب موضعها الأفقي:
+  // من اليمين لليسار إذا السطر عربي. ملفات كثيرة تكتب العربي حرفاً حرفاً أو كلمة كلمة بترتيب العرض، فكان يطلع مقلوباً
   const lines = [];
-  let last = null;
+  let cur = null;
   for (const it of content.items) {
     if (!('str' in it)) continue;
-    const y = Math.round(it.transform[5]);
-    if (last !== null && Math.abs(y - last) > 3) lines.push('\n');
-    else if (lines.length && !it.hasEOL) lines.push(' ');
-    lines.push(it.str);
-    if (it.hasEOL) lines.push('\n');
-    last = y;
+    const y = it.transform[5];
+    const hgt = Math.abs(it.height || it.transform[3] || 10);
+    // نفس السطر: فرق الارتفاع أقل من نص حجم الخط (خط إنجليزي أو حركة «ً» على خط أساس مختلف قليلاً)
+    if (!cur || Math.abs(y - cur.y) > Math.max(3, Math.min(hgt, cur.h) * 0.45)) { cur = { y, h: hgt, items: [] }; lines.push(cur); }
+    if (it.str) cur.items.push({ s: it.str, x: it.transform[4], w: it.width || 0, h: Math.abs(it.height || it.transform[3] || 10) });
+    if (it.hasEOL) cur = null;
   }
-  return lines.join('').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
+  const out = [];
+  for (const l of lines) {
+    if (!l.items.length) continue;
+    const all = l.items.map((i) => i.s).join('');
+    const rtl = (all.match(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/g) || []).length > (all.match(/[A-Za-z]/g) || []).length;
+    const items = [...l.items].sort((a, b) => (rtl ? b.x - a.x : a.x - b.x));
+    let text = '', prev = null;
+    for (const it of items) {
+      if (prev) {
+        const gap = rtl ? prev.x - (it.x + it.w) : it.x - (prev.x + prev.w);
+        // فراغ بين القطع إذا بينها مسافة (أو ما نعرف عرضها)، لا بين حروف الكلمة الوحدة
+        if ((!prev.w || !it.w || gap > Math.min(prev.h, it.h) * 0.12) && !/\s$/.test(text) && !/^\s/.test(it.s)) text += ' ';
+      }
+      text += it.s;
+      prev = it;
+    }
+    out.push(text);
+  }
+  // عربي «مرسوم» (أشكال الحروف بترتيب العرض) يرجع نصاً عادياً بترتيبه الصحيح
+  return fixArabicText(out.join('\n').replace(/[ \t]+/g, ' ').replace(/ ([\u064B-\u0652])/g, '$1').replace(/\n{2,}/g, '\n').trim());
 }
 
 function jpeg(canvas, width, quality) {

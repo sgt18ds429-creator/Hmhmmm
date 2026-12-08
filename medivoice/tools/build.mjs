@@ -75,7 +75,7 @@ if (!server.includes('/*__THEME__*/')) throw new Error('src/server.js: علام�
 const themeCore = readFileSync(join(pub, 'theme-core.js'), 'utf8').replace(/^export\s+(?=(?:const|function|let)\b)/gm, '');
 if (/^\s*(?:import|export)\b/m.test(themeCore)) throw new Error('public/theme-core.js: لا يُسمح باستيراد أو تصدير غير مباشر');
 if (!server.includes('/*__KEEPALIVE__*/')) throw new Error('src/server.js: علامة /*__KEEPALIVE__*/ مفقودة');
-const keepAliveSrc = readFileSync(join(root, 'src', 'keepalive.js'), 'utf8').replace(/^export\s+(?=function\b)/gm, '');
+const keepAliveSrc = readFileSync(join(root, 'src', 'keepalive.js'), 'utf8').replace(/^export\s+(?=(?:async\s+)?function\b)/gm, '');
 if (/^\s*(?:import|export)\b/m.test(keepAliveSrc)) throw new Error('src/keepalive.js: لا يُسمح باستيراد أو تصدير غير مباشر');
 mkdirSync(join(root, 'dist'), { recursive: true });
 const out = server.replace('/*__ASSETS__*/', () => assets).replace('/*__THEME__*/', () => themeCore).replace('/*__KEEPALIVE__*/', () => keepAliveSrc);

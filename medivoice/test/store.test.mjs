@@ -207,7 +207,8 @@ test('بروكسي Gemini: نفاد حصة اليوم بكل المفاتيح ي
     const key = init.headers['x-goog-api-key'];
     calls.push(`${key}@${url.match(/models\/([^:]+)/)[1]}`);
     if (/strong/.test(url)) return new Response(key === 'g2' && /strong-b/.test(url) ? minute : day, { status: 429, headers: { 'content-type': 'application/json' } });
-    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    assert.match(url, /:streamGenerateContent\?alt=sse$/, 'الطلب متدفق (ما تقطعه Cloudflare بعد 100 ثانية)');
+    return new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'o' }] } }] })}\r\n\r\ndata: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'k' }] }, finishReason: 'STOP' }] })}\r\n\r\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   };
   const gem = (model) => new Request(`https://mv.test/api/gemini?model=${model}&sec=0`, { method: 'POST', headers: { cookie: `mv_dev=${'d'.repeat(40)}`, 'x-mv': '1', 'content-type': 'application/json' }, body: '{}' });
   try {
@@ -226,7 +227,9 @@ test('بروكسي Gemini: نفاد حصة اليوم بكل المفاتيح ي
     const r3 = await worker.fetch(gem('gemini-strong-b'), env, { waitUntil() {} });
     assert.match(await r3.text(), /PerMinute/);
     // النموذج الخفيف يعمل
-    assert.equal((await worker.fetch(gem('gemini-x-lite'), env, { waitUntil() {} })).status, 200);
+    const ok = await worker.fetch(gem('gemini-x-lite'), env, { waitUntil() {} });
+    assert.equal(ok.status, 200);
+    assert.deepEqual((await ok.json()).candidates[0].content.parts, [{ text: 'ok' }], 'التدفق يتجمع لرد عادي');
   } finally { globalThis.fetch = realFetch; Math.random = realRandom; }
 });
 

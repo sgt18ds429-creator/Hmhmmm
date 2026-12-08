@@ -1214,7 +1214,8 @@ async function geminiWithKeys(keys, model, body, onLearn = () => {}) {
   for (const key of live.length ? live : pool.slice(0, 1)) {
     let up;
     try {
-      up = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      // متدفق: Google يبدأ يرد فوراً، فما تقطعه Cloudflare بعد 100 ثانية (524) مثل الطلب العادي الطويل
+      up = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
         method: 'POST',
         headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
         body,
@@ -1223,7 +1224,9 @@ async function geminiWithKeys(keys, model, body, onLearn = () => {}) {
     } catch {
       return upstreamError(504, 'upstream timeout');
     }
-    if (up.ok) return up;
+    if (up.ok) {
+      try { return await sseToJson(up); } catch { return upstreamError(504, 'upstream timeout'); }
+    }
     if (up.status !== 429 && up.status !== 400 && up.status !== 401 && up.status !== 403) { upLog(onLearn, 'gemini', key, model, up.status, ''); return up; } // 5xx/404: لا يخص المفتاح
     const text = await up.clone().text().catch(() => '');
     upLog(onLearn, 'gemini', key, model, up.status, text);

@@ -9,6 +9,7 @@ import { mindMapParts, MINDMAP_CSS, MM_HEAD, layoutMindMaps } from './mindmap.js
 import { brandAssets } from '../brand.js';
 import { findCandidates, creditLine } from './images.js';
 import * as db from './db.js';
+import { fixDocArabic } from './arfix.js';
 
 /** مصغّرات نافذة تبديل الصورة: في الذاكرة فقط، فلا تُحفظ داخل الملزمة فتثقلها */
 const thumbs = new WeakMap();
@@ -64,6 +65,8 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
       }
     } catch { /* تبقى كما هي */ }
   }
+  // عربي من ملف PDF «مرسوم» (حروف مقطّعة ومقلوبة): يُصلَح عند الفتح ويُحفظ
+  try { if (fixDocArabic(doc) && !mem) await db.saveLecture(doc).catch(() => {}); } catch { /* تبقى كما هي */ }
   ctx.ribbon.set({ alpha: 0, energy: 0.2 });
 
   let saveTimer = null;

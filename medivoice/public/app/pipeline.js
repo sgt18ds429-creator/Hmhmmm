@@ -1076,6 +1076,8 @@ function tidySection(markup, s) {
  * والأسطر القصيرة المتتالية (حوار) تُجمع في فقرات.
  */
 export function fallbackMarkup(s, source) {
+  // نص ملف PDF: بلا علامات الصفحات [صN]، وأسطر السلايد (مفصولة بـ ⁄) نقاط مرتبة بدل سطر واحد طويل
+  if (/\[ص\d+\]/.test(source)) source = source.replace(/\[ص\d+\]\s*/g, '').replace(/\s*\u2044\s*/g, '\n- ');
   const clean = collapseMarkup(source).text;
   const out = [];
   let buf = [];
