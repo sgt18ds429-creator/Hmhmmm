@@ -6,6 +6,13 @@ import { fixArabicText } from './arfix.js';
 const BIG = 1400;   // عرض الصورة الكبيرة (للقص)
 const SMALL = 640;  // عرض المصغّرة (للفحص بالنظر)
 
+// آيفون وآيباد (Safari وكل متصفحاتها): ذاكرة الصفحة محدودة، وملف كبير (29 صفحة صور) كان يطفّي الصفحة
+// («A problem repeatedly occurred») فترجع للبداية وتعيد نفس القراءة وتطفي مرة ثانية. عليها رسم أصغر،
+// ولوحة رسم واحدة تُعاد وتُفرّغ، وتفريغ ذاكرة قارئ PDF كل كم صفحة، واستراحة بين الصفحات.
+const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+const BIG_W = IOS ? 1100 : BIG;
+const MAX_AREA = IOS ? 2_000_000 : 4_500_000; // أقصى بكسلات لوحة الرسم
+
 let lib = null;
 async function pdfjs(build) {
   if (!lib) {
@@ -56,10 +63,11 @@ function pageText(content) {
   return fixArabicText(out.join('\n').replace(/[ \t]+/g, ' ').replace(/ ([\u064B-\u0652])/g, '$1').replace(/\n{2,}/g, '\n').trim());
 }
 
-function jpeg(canvas, width, quality) {
+/** صورة JPEG بعرض محدد. scratch: لوحة مساعدة تُعاد لكل الصفحات بدل لوحة جديدة لكل صورة (تتراكم بذاكرة Safari) */
+function jpeg(canvas, width, quality, scratch) {
   const k = Math.min(1, width / canvas.width);
   if (k === 1) return canvas.toDataURL('image/jpeg', quality);
-  const c = document.createElement('canvas');
+  const c = scratch;
   c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k);
   const g = c.getContext('2d');
   g.imageSmoothingQuality = 'high';
@@ -78,7 +86,8 @@ export async function readSlides(file, { build = '', onProgress = () => {}, sign
   const data = new Uint8Array(await file.arrayBuffer());
   let pdf;
   try {
-    pdf = await getDocument({ data, isEvalSupported: false, disableFontFace: false }).promise;
+    // صورة واحدة داخل الملف أكبر من 40 مليون بكسل ما تُفك (تأكل الذاكرة كلها)؛ الصور العادية والممسوحة أصغر بكثير
+    pdf = await getDocument({ data, isEvalSupported: false, disableFontFace: false, maxImageSize: 40_000_000, ...(IOS ? { canvasMaxAreaInBytes: MAX_AREA * 4 } : {}) }).promise;
   } catch (e) {
     throw new SlidesError(/password/i.test(String(e?.name || e)) ? 'password' : 'bad_pdf', String(e?.message || e));
   }
@@ -86,24 +95,34 @@ export async function readSlides(file, { build = '', onProgress = () => {}, sign
   if (count > maxPages) throw new SlidesError('too_many', `${count} pages`);
   const pages = [];
   const canvas = document.createElement('canvas');
+  const scratch = document.createElement('canvas');
   const g = canvas.getContext('2d', { willReadFrequently: false });
-  for (let i = 1; i <= count; i++) {
-    if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
-    const page = await pdf.getPage(i);
-    const text = pageText(await page.getTextContent()).slice(0, 6000);
-    const base = page.getViewport({ scale: 1 });
-    const scale = Math.min(BIG / base.width, 2.6);
-    const vp = page.getViewport({ scale });
-    canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
-    g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: g, viewport: vp, canvas }).promise;
-    const big = jpeg(canvas, BIG, 0.82);
-    const smallUrl = jpeg(canvas, SMALL, 0.7);
-    pages.push({ page: i, text, big, w: canvas.width, h: canvas.height, small: { mime: 'image/jpeg', base64: smallUrl.slice(smallUrl.indexOf(',') + 1) } });
-    page.cleanup();
-    onProgress(i, count);
+  try {
+    for (let i = 1; i <= count; i++) {
+      if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+      const page = await pdf.getPage(i);
+      const text = pageText(await page.getTextContent()).slice(0, 6000);
+      const base = page.getViewport({ scale: 1 });
+      // بعرض الصورة الكبيرة، وبلا تجاوز مساحة معقولة (صفحة طويلة أو بقياس غريب ما تصير لوحة عملاقة)
+      const scale = Math.min(BIG_W / base.width, 2.6, Math.sqrt(MAX_AREA / (base.width * base.height)));
+      const vp = page.getViewport({ scale });
+      canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
+      g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: g, viewport: vp, canvas }).promise;
+      const big = jpeg(canvas, BIG_W, IOS ? 0.78 : 0.82, scratch);
+      const smallUrl = jpeg(canvas, SMALL, 0.7, scratch);
+      pages.push({ page: i, text, big, w: canvas.width, h: canvas.height, small: { mime: 'image/jpeg', base64: smallUrl.slice(smallUrl.indexOf(',') + 1) } });
+      page.cleanup();
+      if (IOS && i % 4 === 0) await pdf.cleanup().catch(() => {});
+      onProgress(i, count);
+      await new Promise((r) => setTimeout(r, IOS ? 30 : 0)); // نفَس للمتصفح يفرّغ الذاكرة
+    }
+  } finally {
+    // تفريغ اللوحات فوراً (Safari ما يحررها لحد ما يجي دورها)
+    canvas.width = canvas.height = 0;
+    scratch.width = scratch.height = 0;
+    await pdf.destroy().catch(() => {});
   }
-  await pdf.destroy().catch(() => {});
   if (!pages.some((p) => p.text.length > 20)) {
     // سلايدات مصوّرة بلا نص: يُستخرج نصها بالنظر لاحقاً إن لزم؛ الآن نعلّمها فقط
     pages.forEach((p) => { p.scanned = true; });
