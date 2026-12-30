@@ -37,3 +37,12 @@ test('استماع بطيء (14 دقيقة): الكتابة كاملة بوقت�
   assert.equal(r.dialect, false, 'أسطر العامية أُعيدت بالفصحى');
   assert.equal(r.partial, false);
 });
+
+// Google يستلم ثلث الطلبات ويسكت: الخادم يكشفها بـ 75 ثانية (524) والمتصفح ينتقل لنموذج غيره.
+// لما كانت تنتظر 400 ثانية وترجع 504 (يُعاد نفس النموذج) محاضرة الساعة كانت تاخذ أكثر من 25 دقيقة
+test('طلبات عالقة عند Google: محاضرة ساعة ما تتجاوز ربع ساعة وبلا أقسام ناقصة', { skip: !ffmpeg && 'ffmpeg غير موجود' }, () => {
+  const r = sim('--min=60', '--scenario=hang', '--mode=notes');
+  assert.ok(r.counts.hung >= 5, `${r.counts.hung}`);
+  assert.ok(r.totalSec <= 900, `${r.totalSec}s`);
+  assert.equal(r.fallback, 0);
+});

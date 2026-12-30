@@ -1,6 +1,6 @@
 // محاكاة زمن تحويل محاضرة طويلة بساعة افتراضية (ثوانٍ حقيقية قليلة): نماذج وهمية بأزمنة استجابة وحدود
 // بالدقيقة قريبة من الحقيقة، لقياس هل تجهز الملزمة خلال 8 دقائق في كل حالة.
-//   node tools/sim-timing.mjs [--min=60] [--scenario=strong|lite|overload|gemini-only|slowlisten] [--mode=notes|highyield]
+//   node tools/sim-timing.mjs [--min=60] [--scenario=strong|lite|overload|gemini-only|slowlisten|hang] [--hang=75 --hangstatus=524] [--mode=notes|highyield]
 import { openAsBlob, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -41,7 +41,7 @@ async function drive(promise) {
 }
 
 // ── نص وهمي متنوع (حتى لا يحسبه حارس التكرار حلقة) ──
-let seed = 11;
+let seed = Number(opt('seed', '11'));
 const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const AR = 'المريض الطبيب الفحص العلامة السبب العلاج الجرعة التشخيص الصورة الأشعة النتيجة المرحلة الحالة المزمنة الحادة الأعراض الدواء المتابعة المضاعفات الوقاية القلب الرئة الكبد الكلية الطحال المعدة الأمعاء العظم المفصل الدم الضغط النبض الحرارة التنفس الوزن الطول الألم الورم الالتهاب العدوى'.split(' ');
 const TERMS = ['pneumothorax', 'pleural effusion', 'cardiomegaly', 'consolidation', 'atelectasis', 'mediastinum', 'costophrenic angle', 'air bronchogram', 'silhouette sign', 'Kerley B lines', 'hilum', 'trachea', 'diaphragm', 'pericardial effusion', 'aortic knuckle', 'bronchiectasis', 'emphysema', 'fibrosis', 'nodule', 'cavitation'];
@@ -165,6 +165,12 @@ const io = {
     if (process.env.SIM_TRACE) console.log(`   ${((vt - t0) / 1000).toFixed(0)}s gemini ${model} ${k} ${system.slice(0, 40).replace(/\n/g, ' ')}`);
     if ((scenario === 'lite' || scenario === 'gemini-only') && t === 'strong') { await vsleep(500); counts.r429++; return perDay(); }
     if (scenario === 'overload' && t === 'strong' && rand() < 0.5) { await vsleep(8000); counts.r503++; return overloaded(); }
+    // hang: Google يستلم الطلب ويسكت (ثلث طلبات النماذج الدقيقة والنسخ)، لحد ما يقطعه الخادم
+    if (scenario === 'hang' && t !== 'lite' && rand() < 0.33) {
+      counts.hung = (counts.hung || 0) + 1;
+      await vsleep(Number(opt('hang', '75')) * 1000);
+      return { ok: false, status: Number(opt('hangstatus', '524')), retryAfter: null, data: { error: { message: 'upstream hung' } } };
+    }
     if (scenario === 'slowlisten' && (k === 'tx' || k === 'listen')) await vsleep(150_000);
     const wait = limited(model, RPM[t]);
     if (wait) { await vsleep(400); counts.r429++; return perMinute(wait); }

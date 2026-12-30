@@ -2,7 +2,7 @@
 // والمتصفح يفك الغلاف فيرجع نفس الحالة والجسم كأن الرد جاء مباشرة.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { keepAlive, sseToJson } from '../src/keepalive.js';
+import { keepAlive, sseToJson, within } from '../src/keepalive.js';
 import { makeIO } from '../public/app/api.js';
 
 const ctx = () => { const jobs = []; return { jobs, waitUntil: (p) => jobs.push(p) }; };
@@ -74,4 +74,19 @@ test('رد Google المتدفق يتجمع لنفس الرد العادي (ال
   // طلب محجوب: بلا candidates مثل الرد العادي
   const blocked = await (await sseToJson(new Response(ev({ promptFeedback: { blockReason: 'SAFETY' } })))).json();
   assert.deepEqual(blocked, { promptFeedback: { blockReason: 'SAFETY' } });
+});
+
+test('Google ساكت: ينكشف بسرعة (أول قطعة، وبنص الرد) ويُلغى الطلب، والرد الطويل اللي يتحرك ما ينقطع', async () => {
+  const enc = new TextEncoder();
+  const ev = (t) => enc.encode(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: t }] } }] })}\n\n`);
+  const stream = (gaps, end = true) => new Response(new ReadableStream({ async start(c) { for (const g of gaps) { await later(g); try { c.enqueue(ev('x')); } catch { return; } } if (end) c.close(); } }));
+  let aborted = 0;
+  const lim = { firstMs: 80, idleMs: 60, abort: () => { aborted++; } };
+  await assert.rejects(sseToJson(stream([], false), lim), { name: 'HungError' });
+  await assert.rejects(sseToJson(stream([5, 5], false), lim), { name: 'HungError' });
+  assert.equal(aborted, 2);
+  // المجموع أطول من الحدين، بس كل قطعة توصل بوقتها
+  const r = await (await sseToJson(stream(Array(10).fill(25)), lim)).json();
+  assert.equal(r.candidates[0].content.parts[0].text, 'x'.repeat(10));
+  await assert.rejects(within(new Promise(() => {}), 20), { name: 'HungError' });
 });

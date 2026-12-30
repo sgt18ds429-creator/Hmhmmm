@@ -1197,6 +1197,9 @@ const keyRejected = (status, text) => status === 401
 /** يرد بخطأ JSON بصيغة Google حتى يعامله المتصفح كأي رد من المزوّد. */
 const upstreamError = (status, message) => new Response(JSON.stringify({ error: { code: status, message } }), { status, headers: { 'content-type': 'application/json' } });
 
+const GEM_FIRST_MS = 75_000; // أول قطعة من رد Google
+const GEM_IDLE_MS = 45_000;  // سكوت بنص الرد
+
 /**
  * يرسل طلب Gemini بمفاتيح المستخدم بالتناوب: عند نفاد حصة مفتاح (429) أو رفضه (مفتاح ملغى) يجرّب التالي،
  * فلا يُفشل مفتاحٌ واحد معطوب محاضرةً كاملة ما دام غيره يعمل.
@@ -1213,19 +1216,25 @@ async function geminiWithKeys(keys, model, body, onLearn = () => {}) {
   let last = null, minute = null;
   for (const key of live.length ? live : pool.slice(0, 1)) {
     let up;
+    // Google أحياناً يستلم الطلب ويسكت. بلا هذا الحد كان الطالب ينتظر 400 ثانية على كل طلب عالق
+    const ctrl = new AbortController();
+    const abort = () => ctrl.abort();
+    const cap = setTimeout(abort, 400_000);
+    const began = Date.now();
+    const hung = () => { upLog(onLearn, 'gemini', key, model, 524, 'hung'); return upstreamError(524, 'upstream hung'); };
     try {
       // متدفق: Google يبدأ يرد فوراً، فما تقطعه Cloudflare بعد 100 ثانية (524) مثل الطلب العادي الطويل
-      up = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
+      up = await within(fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
         method: 'POST',
         headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
         body,
-        signal: AbortSignal.timeout(400_000),
-      });
-    } catch {
-      return upstreamError(504, 'upstream timeout');
-    }
-    if (up.ok) {
-      try { return await sseToJson(up); } catch { return upstreamError(504, 'upstream timeout'); }
+        signal: ctrl.signal,
+      }), GEM_FIRST_MS, abort);
+      if (up.ok) return await sseToJson(up, { firstMs: GEM_FIRST_MS - (Date.now() - began), idleMs: GEM_IDLE_MS, abort });
+    } catch (e) {
+      return e?.name === 'HungError' ? hung() : upstreamError(504, 'upstream timeout');
+    } finally {
+      clearTimeout(cap);
     }
     if (up.status !== 429 && up.status !== 400 && up.status !== 401 && up.status !== 403) { upLog(onLearn, 'gemini', key, model, up.status, ''); return up; } // 5xx/404: لا يخص المفتاح
     const text = await up.clone().text().catch(() => '');
