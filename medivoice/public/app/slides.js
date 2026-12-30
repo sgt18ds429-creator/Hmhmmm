@@ -13,6 +13,28 @@ const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator
 const BIG_W = IOS ? 1100 : BIG;
 const MAX_AREA = IOS ? 2_000_000 : 4_500_000; // أقصى بكسلات لوحة الرسم
 
+// انطفاء الصفحة أثناء القراءة (ذاكرة الجهاز خلصت) ما يرمي خطأ: الصفحة تنغلق وترجع من البداية. لذلك نكتب علامة
+// قبل القراءة ونمسحها بعدها؛ علامة باقية = آخر قراءة لنفس الملف انطفت، فتُقرأ هالمرة أخف، وإذا انطفت مرة ثانية
+// فبأخف شي (صور الصفحات صغيرة والصور العملاقة تُترك). هكذا ما تتكرر دوامة الانطفاء على نفس الملف.
+const LEVELS = [
+  { bigW: BIG_W, area: MAX_AREA, image: 40_000_000 },
+  { bigW: Math.min(BIG_W, 850), area: 1_200_000, image: 16_000_000 },
+  { bigW: 640, area: 700_000, image: 10_000_000 },
+];
+const MARK = 'mv-pdf-reading';
+const DAY = 86_400_000;
+export function readLevel(file, store = globalThis.localStorage, now = Date.now()) {
+  const id = `${file.name || ''}|${file.size || 0}`;
+  let level = 0;
+  try {
+    const m = JSON.parse(store.getItem(MARK) || 'null');
+    if (m && m.id === id && now - m.at < DAY) level = Math.min(LEVELS.length - 1, (m.level || 0) + 1);
+    store.setItem(MARK, JSON.stringify({ id, level, at: now }));
+  } catch { /* تخزين ممنوع: قراءة عادية */ }
+  return level;
+}
+export function readDone(store = globalThis.localStorage) { try { store.removeItem(MARK); } catch {} }
+
 let lib = null;
 async function pdfjs(build) {
   if (!lib) {
@@ -83,11 +105,24 @@ export class SlidesError extends Error { constructor(code, message) { super(mess
  */
 export async function readSlides(file, { build = '', onProgress = () => {}, signal, maxPages = 160 } = {}) {
   const { getDocument } = await pdfjs(build);
+  const lv = LEVELS[readLevel(file)];
+  // خروج عادي من الصفحة (تحديث أو إغلاق) ليس انطفاءً: تُمسح العلامة. الانطفاء ما يمر من هنا
+  const leave = () => readDone();
+  globalThis.addEventListener?.('pagehide', leave);
+  try {
+    return await readPages(file, lv, getDocument, { onProgress, signal, maxPages });
+  } finally {
+    globalThis.removeEventListener?.('pagehide', leave);
+    readDone();
+  }
+}
+
+async function readPages(file, lv, getDocument, { onProgress, signal, maxPages }) {
   const data = new Uint8Array(await file.arrayBuffer());
   let pdf;
   try {
     // صورة واحدة داخل الملف أكبر من 40 مليون بكسل ما تُفك (تأكل الذاكرة كلها)؛ الصور العادية والممسوحة أصغر بكثير
-    pdf = await getDocument({ data, isEvalSupported: false, disableFontFace: false, maxImageSize: 40_000_000, ...(IOS ? { canvasMaxAreaInBytes: MAX_AREA * 4 } : {}) }).promise;
+    pdf = await getDocument({ data, isEvalSupported: false, disableFontFace: false, maxImageSize: lv.image, ...(IOS ? { canvasMaxAreaInBytes: lv.area * 4 } : {}) }).promise;
   } catch (e) {
     throw new SlidesError(/password/i.test(String(e?.name || e)) ? 'password' : 'bad_pdf', String(e?.message || e));
   }
@@ -104,12 +139,12 @@ export async function readSlides(file, { build = '', onProgress = () => {}, sign
       const text = pageText(await page.getTextContent()).slice(0, 6000);
       const base = page.getViewport({ scale: 1 });
       // بعرض الصورة الكبيرة، وبلا تجاوز مساحة معقولة (صفحة طويلة أو بقياس غريب ما تصير لوحة عملاقة)
-      const scale = Math.min(BIG_W / base.width, 2.6, Math.sqrt(MAX_AREA / (base.width * base.height)));
+      const scale = Math.min(lv.bigW / base.width, 2.6, Math.sqrt(lv.area / (base.width * base.height)));
       const vp = page.getViewport({ scale });
       canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
       g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: g, viewport: vp, canvas }).promise;
-      const big = jpeg(canvas, BIG_W, IOS ? 0.78 : 0.82, scratch);
+      const big = jpeg(canvas, lv.bigW, IOS ? 0.78 : 0.82, scratch);
       const smallUrl = jpeg(canvas, SMALL, 0.7, scratch);
       pages.push({ page: i, text, big, w: canvas.width, h: canvas.height, small: { mime: 'image/jpeg', base64: smallUrl.slice(smallUrl.indexOf(',') + 1) } });
       page.cleanup();
