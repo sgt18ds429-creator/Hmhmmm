@@ -95,6 +95,19 @@ export async function getLecture(id) {
 }
 export async function deleteLecture(id) {
   await tx(['lectures', 'index'], 'readwrite', (t) => { t.objectStore('lectures').delete(id); t.objectStore('index').delete(id); });
+  await clearParts(`pdf:${id}`).catch(() => {}); // ملفات PDF الجاهزة للملزمة المحذوفة
+}
+
+// ملف PDF جاهز لملزمة: تنزيل نفس الملزمة مرة ثانية يطلع من الجهاز فوراً، بلا خادم وبلا ما يُحسب من الحد اليومي.
+// hash = بصمة المستند كاملاً: أي تعديل بالملزمة أو بشكلها يعني ملفاً جديداً. يُحذف بعد أسبوع (prune)
+export async function getPdf(id, lang, hash) {
+  try {
+    const v = await read('parts', (st) => st.get(`pdf:${id}:${lang}`));
+    return v?.hash === hash && v.blob?.size > 0 ? v.blob : null;
+  } catch { return null; }
+}
+export async function savePdf(id, lang, hash, blob) {
+  await tx(['parts'], 'readwrite', (t) => { t.objectStore('parts').put({ hash, blob, _at: Date.now() }, `pdf:${id}:${lang}`); });
 }
 
 // نقاط الاستئناف: مقاطع مكتملة لمهمة لم تنتهِ

@@ -39,11 +39,13 @@ const MOVE_NET_MAX = 6 * 1024 * 1024 * 1024; // نقلات لم تكتمل من 
 const MOVE_ALL_MAX = 7 * 1024 * 1024 * 1024; // كل النقلات المفتوحة (مساحة Durable Object حدها 10 جيجا)
 const MOVE_TOKEN = /^[\w-]{20,80}$/;
 
+const PDF_FAILS_PER_DAY = 15;
+
 const DEFAULT_SETTINGS = {
   support: { label: '', url: '' },
   notice: '',
   defaultDailyHours: 8, // 0 = بلا حد
-  pdfPerDay: 20,
+  pdfPerDay: 40, // ملفات ناجحة فقط؛ وتنزيل نفس الملزمة مرة ثانية يطلع من جهاز الطالب
   moveLimit: 2, // كم مرة بالشهر يُسمح بنقل التفعيل لمتصفح آخر على نفس الجهاز (0 = ممنوع)
   chunkSec: 480, // 8 دقائق: أقصر من 10 حتى لا ينزلق الاستماع إلى حلقات تكرار، والمسودات متوازية فلا يبطئ
   overlapSec: 3,
@@ -543,6 +545,9 @@ export class MediVoiceStore extends DurableObject {
       const cfg = this.#config();
       const today = this.#row("SELECT COUNT(*) AS n FROM usage WHERE code = ? AND kind = 'pdf' AND ts >= ?", code.code, dayStart()).n;
       if (today >= cfg.pdfPerDay) return { ok: false, status: 429, error: 'pdf_limit' };
+      // المحاولة الفاشلة ما تُحسب من ملفات الطالب، بس إلها سقف وحدها حتى ما تستنزف دقائق المتصفح المشتركة
+      const failed = this.#row("SELECT COUNT(*) AS n FROM usage WHERE code = ? AND kind = 'pdf_fail' AND ts >= ?", code.code, dayStart()).n;
+      if (failed >= PDF_FAILS_PER_DAY) return { ok: false, status: 429, error: 'pdf_failed' };
       // Browser Run المجاني: طلب واحد كل 10 ثوانٍ للحساب كله
       const last = this.#setting('pdf_next', 0);
       const now = Date.now();
@@ -1668,15 +1673,15 @@ async function handleApi(request, env, ctx, url) {
       // أو يشرح للطالب، ولا يُحسب على الطالب (لم يُفتح متصفح)
       if (/time limit|for today|daily|quota/i.test(msg)) return json({ error: 'pdf_quota' }, 429);
       if (/too many|concurren|rate ?limit|429|busy/i.test(msg)) return json({ error: 'pdf_busy' }, 429);
-      // المتصفح فُتح واستهلك من الحصة المشتركة: تُحسب على الطالب حتى لا تُستنزف الحصة بمحاولات فاشلة متكررة
-      ctx.waitUntil(db.logUsage(auth.code, 'pdf', 0));
+      // المتصفح فُتح واستهلك من الحصة المشتركة: تُسجَّل كفشل (سقف منفصل) لا كملف نزّله الطالب
+      ctx.waitUntil(db.logUsage(auth.code, 'pdf_fail', 0));
       return json({ error: 'pdf_failed' }, 502);
     }
     if (!res.ok) {
       const detail = (await res.text().catch(() => '')).slice(0, 300);
       console.error('pdf_status', res.status, detail);
       // 429 نوعان: طلب كل 10 ثوانٍ (نعيد المحاولة)، أو انتهاء دقائق المتصفح اليومية للحساب. غيرها استهلك متصفحاً
-      if (res.status !== 429) ctx.waitUntil(db.logUsage(auth.code, 'pdf', 0));
+      if (res.status !== 429) ctx.waitUntil(db.logUsage(auth.code, 'pdf_fail', 0));
       const error = res.status !== 429 ? 'pdf_failed' : /time limit|for today/i.test(detail) ? 'pdf_quota' : 'pdf_busy';
       return json({ error }, res.status === 429 ? 429 : 502);
     }

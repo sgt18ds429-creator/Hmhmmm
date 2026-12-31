@@ -525,6 +525,12 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
     return out;
   }
 
+  const pdfHash = async (html) => {
+    try {
+      const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(html));
+      return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch { return ''; }
+  };
   let exporting = false;
   /** lang غير محدد: يُسأل الطالب أولاً عن لغة الملف */
   async function exportPdf(lang) {
@@ -546,7 +552,10 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
     const [images, brand] = await Promise.all([pdfImages(), brandAssets()]);
     if (cancelled) return;
     const html = buildPdfHtml(doc, { paged: true, images, brand, lang });
-    let blob = null, error = '', timedOut = false;
+    const hash = await pdfHash(html);
+    let blob = hash ? await db.getPdf(doc.id, lang, hash) : null, error = '', timedOut = false;
+    const cached = !!blob;
+    if (cancelled) return;
     for (let attempt = 0; attempt < 3 && !blob && !cancelled; attempt++) {
       // مهلة دقيقتين ونصف للطلب كله (مع تنزيل الملف): إذا علق خادم التحويل نعرض الطباعة من الجهاز
       const slow = setTimeout(() => { timedOut = true; controller.abort(); }, 150_000);
@@ -569,6 +578,8 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
         if (attempt === 0) { stateText.textContent = 'انقطع الاتصال، أعيد المحاولة…'; await new Promise((r) => setTimeout(r, 5000)); }
       }
     }
+    // يُحفظ على الجهاز حتى لو أغلق النافذة: التنزيل الجاي فوري وبلا حد
+    if (blob && hash && !cached && !unsaved) await db.savePdf(doc.id, lang, hash, blob).catch(() => {});
     if (cancelled) return;
     if (blob) {
       const name = fileName(lang);
@@ -583,7 +594,7 @@ export async function viewDoc(ctx, el, { id, fresh, mem = null }) {
       ctx.refreshSession().catch(() => {});
       return;
     }
-    const why = error === 'pdf_limit' ? 'وصلت الحد اليومي لملفات PDF.'
+    const why = error === 'pdf_limit' ? 'وصلت حد اليوم لملفات PDF الجديدة (يرجع الساعة 12 بالليل)، والملازم اللي نزّلتها قبل تنزل عادي.'
       : error === 'pdf_quota' ? `خلصت دقائق خادم PDF المجانية لهاليوم (ترجع الساعة ${new Date(Math.ceil(Date.now() / 86400000) * 86400000).toLocaleTimeString('ar-IQ', { hour: 'numeric', minute: '2-digit' })}).`
       : error === 'pdf_busy' ? 'خادم التحويل مشغول الآن.'
       : error === 'too_large' ? 'الملزمة كبيرة على الخادم (صور كثيرة).'

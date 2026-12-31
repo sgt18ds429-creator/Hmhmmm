@@ -422,6 +422,26 @@ test('النقل من شبكة واحدة: صف كامل ينقل بدون ما 
   assert.equal(store.movePut(c.token, 0, MB).ok, true);
 });
 
+test('حد PDF اليومي: الملفات الناجحة فقط تُحسب، والفاشلة إلها سقف وحدها', async () => {
+  const { MediVoiceStore } = await loadModule();
+  const store = makeStore(MediVoiceStore);
+  const { token } = await store.adminLogin('admin-pass-123', '10.0.0.9');
+  const code = (await store.adminCreateCodes(token, { label: 'طالب' })).created[0];
+  await store.activate('dev-1', code, META);
+  // الدور بين الطلبات (10 ثوانٍ) يُصفّر حتى نفحص الحد وحده
+  const ask = async () => { store.sql.exec("DELETE FROM settings WHERE key = 'pdf_next'"); return store.authorize('dev-1', { kind: 'pdf' }); };
+  const id = (await ask()).code;
+  for (let i = 0; i < 14; i++) store.logUsage(id, 'pdf_fail', 0);
+  for (let i = 0; i < 39; i++) store.logUsage(id, 'pdf', 0);
+  assert.equal((await ask()).ok, true, '39 ناجحة و14 فاشلة: بعده مسموح');
+  store.logUsage(id, 'pdf', 0);
+  assert.equal((await ask()).error, 'pdf_limit');
+  store.sql.exec("DELETE FROM usage WHERE kind = 'pdf'");
+  assert.equal((await ask()).ok, true);
+  store.logUsage(id, 'pdf_fail', 0);
+  assert.equal((await ask()).error, 'pdf_failed');
+});
+
 test('تسجيل خروج الزبون: يرجع لصفحة الكود، ورجوعه على نفس الهاتف بلا ما يُحسب نقلاً، وهاتف ثاني ما ياخذ مكانه', async () => {
   const { MediVoiceStore } = await loadModule();
   const store = makeStore(MediVoiceStore);
